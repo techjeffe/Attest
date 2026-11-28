@@ -530,3 +530,6 @@ button.danger { background:var(--danger, #ef4444); border-color:transparent; col
 .see-more { width:100%; margin-top:10px }
 .sect-n { font-weight:400; font-size:12px; margin-left:auto; margin-right:8px }
 .sect > summary .sect-n + .chev { margin-left:0 }
+.ptr-bar { position:fixed; top:calc(env(safe-area-inset-top, 0px) + 56px); left:50%; transform:translateX(-50%) translateY(-16px); z-index:40; padding:6px 14px; border-radius:999px; background:var(--surface-2, #18181b); border:1px solid var(--border, #27272a); color:var(--text-muted, #a1a1aa); font-size:12px; opacity:0; pointer-events:none; transition:opacity .15s, transform .15s }
+.ptr-bar.show { opacity:1; transform:translateX(-50%) translateY(0) }
+.ptr-bar.ready { color:var(--text-primary, #fafafa); border-color:var(--accent, #6366f1) }

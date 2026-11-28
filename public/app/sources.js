@@ -41,9 +41,26 @@ export function renderSources(sources) {
     : plan.pendant ? 'Pendant: recordings arrive from the Attest app on your Mac or iPhone.' : '';
 }
 
+let pulling = false;
+
 // One after another: each importer shares the status line and does its own refresh.
-export async function importAll() {
-  for (const s of state.META.sources) {
-    if (s.pull && s.ready && IMPORTERS[s.id]) await IMPORTERS[s.id].run();
+export async function importAll({ openFirst = true } = {}) {
+  if (pulling) return { imported: 0, skipped: 0, sources: 0 };
+  pulling = true;
+  let imported = 0, skipped = 0, sources = 0;
+  try {
+    for (const s of state.META?.sources || []) {
+      if (s.pull && s.ready && IMPORTERS[s.id]) {
+        sources++;
+        try {
+          const r = await IMPORTERS[s.id].run({ openFirst });
+          imported += r?.imported || 0;
+          skipped += r?.skipped || 0;
+        } catch { /* importer already wrote its error to #pocket-status */ }
+      }
+    }
+    return { imported, skipped, sources };
+  } finally {
+    pulling = false;
   }
 }

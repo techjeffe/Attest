@@ -382,6 +382,29 @@ test('PUT /:id/audio finalizes only a status=recording row and refuses to overwr
   assert.deepEqual(violations, []);
 });
 
+test('PUT /:id/audio can replace un-transcribed audio on an errored recording for Retry', async () => {
+  const { env, store, audio } = fakeEnv({
+    recordings: [
+      rec({ id: 'r1', status: 'error', error: 'invalid_audio', content_type: 'audio/webm', r2_key: 'rec/r1', duration_ms: 5000, transcript: null }),
+      rec({ id: 'r2', status: 'error', error: 'summarize failed', content_type: 'audio/webm', r2_key: 'rec/r2', transcript: 'already transcribed' }),
+    ],
+    audio: { 'rec/r1': 'OLD WEBM', 'rec/r2': 'KEEP WEBM' },
+  });
+  const putMp3 = (id) => call(`/api/recordings/${id}/audio`, {
+    method: 'PUT', headers: { 'content-type': 'audio/mpeg' }, body: new Uint8Array([1, 2, 3]),
+  }, env);
+
+  assert.equal((await putMp3('r2')).status, 404, 'already-transcribed recording must not be overwritten');
+  assert.equal(audio['rec/r2'], 'KEEP WEBM');
+
+  assert.equal((await putMp3('r1')).status, 200);
+  assert.equal(store.recordings[0].status, 'uploaded');
+  assert.equal(store.recordings[0].error, null);
+  assert.equal(store.recordings[0].content_type, 'audio/mpeg');
+  assert.equal(store.recordings[0].duration_ms, 5000);
+  assert.deepEqual([...new Uint8Array(audio['rec/r1'])], [1, 2, 3]);
+});
+
 test('PUT /:id/audio rejects an oversize body by content-length before buffering', async () => {
   const { env } = fakeEnv({ recordings: [rec()] });
   const res = await worker.fetch(new Request('https://attest.test/api/recordings/r1/audio', {

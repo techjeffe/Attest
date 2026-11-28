@@ -6,6 +6,7 @@ import { esc } from './dom.js';
 let timer = null;
 
 export function toast(message, { action, onAction, ms = 5000 } = {}) {
+  if (!document.createElement) return () => {};
   document.getElementById('toast')?.remove();
   clearTimeout(timer);
   const el = document.createElement('div');

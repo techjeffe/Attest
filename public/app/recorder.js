@@ -17,6 +17,7 @@ import { refresh } from './lists.js';
 import { open } from './recordings.js';
 import { haptic, reportRecording } from './haptic.js';
 import { toast } from './toast.js';
+import { needsMp3ForMai, maiSupportedType, convertToMp3 } from './mp3enc.js';
 
 const SLICE_MS = 5000;
 // Stop 2MB short of the server's upload cap (24MB, or 48MB on OpenRouter; from /api/meta).
@@ -213,7 +214,14 @@ async function finish(rec) {
   try {
     await rec.queue;
     await rec.parts;
-    await finishRecording(rec, new Blob(rec.chunks, { type: 'audio/webm' }), ms);
+    let blob = new Blob(rec.chunks, { type: 'audio/webm' });
+    if (needsMp3ForMai($('transcriber')?.value, state.META?.default_transcriber)) {
+      $('timer').textContent = 'Converting to MP3…';
+      const mp3 = await convertToMp3(blob);
+      if (mp3) blob = mp3;
+      $('timer').textContent = 'Uploading…';
+    }
+    await finishRecording(rec, blob, ms);
   } finally {
     $('timer').textContent = '';
     $('rec').disabled = false;
@@ -246,8 +254,20 @@ async function finishRecording(rec, blob, durationMs) {
 }
 
 export async function submit(blob, durationMs) {
+  let uploadBlob = blob;
+  let filename = blob.name || 'audio.webm';
+  if (needsMp3ForMai($('transcriber')?.value, state.META?.default_transcriber) && !maiSupportedType(blob.type)) {
+    const prevTimer = $('timer').textContent;
+    $('timer').textContent = 'Converting to MP3…';
+    try {
+      const mp3 = await convertToMp3(blob);
+      if (mp3) { uploadBlob = mp3; filename = 'audio.mp3'; }
+    } finally {
+      $('timer').textContent = prevTimer;
+    }
+  }
   const fd = new FormData();
-  fd.append('file', blob, 'audio.webm');
+  fd.append('file', uploadBlob, filename);
   fd.append('title', $('title').value);
   fd.append('template', $('template').value);
   fd.append('model', $('model').value);

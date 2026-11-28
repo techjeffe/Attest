@@ -941,3 +941,56 @@ test('a to-do row carries its task text, so a check-off survives the list being 
   assert.match(src, /data-task="\$\{esc\(x\.task\)\}"/);
   assert.match(src, /task: row\.dataset\.task/);
 });
+
+test('mp3enc: detects MAI, checks supported MIME types, and encodes valid 16 kHz mono MP3', async () => {
+  const { needsMp3ForMai, maiSupportedType, floatToInt16, encodeMp3Frames, encodeMp3Async } = await import('../public/app/mp3enc.js');
+  const { probeAudio } = await import('../src/audio/index.js');
+  const fs = await import('node:fs');
+  const vm = await import('node:vm');
+
+  assert.equal(needsMp3ForMai('microsoft/mai-transcribe-2', 'openai/whisper-large-v3'), true);
+  assert.equal(needsMp3ForMai('', 'microsoft/mai-transcribe-2'), true);
+  assert.equal(needsMp3ForMai('elevenlabs/scribe-v2', 'microsoft/mai-transcribe-2'), false);
+  assert.equal(maiSupportedType('audio/mpeg'), true);
+  assert.equal(maiSupportedType('audio/wav;codecs=pcm'), true);
+  assert.equal(maiSupportedType('audio/flac'), true);
+  assert.equal(maiSupportedType('audio/webm;codecs=opus'), false);
+  assert.equal(maiSupportedType('audio/mp4'), false);
+
+  const i16 = floatToInt16(new Float32Array([-1.5, -0.5, 0, 0.5, 1.5]));
+  assert.deepEqual([...i16], [-32768, -16384, 0, 16384, 32767]);
+
+  const code = fs.readFileSync(new URL('../public/app/lame.min.js', import.meta.url), 'utf8');
+  const ctx = { window: {}, self: {}, console };
+  ctx.window = ctx;
+  vm.runInNewContext(code, ctx);
+
+  const pcm = new Int16Array(16000);
+  for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(Math.sin(i * 0.1) * 8000);
+  const syncMp3 = encodeMp3Frames(pcm, { Mp3Encoder: ctx.lamejs.Mp3Encoder });
+  const asyncMp3 = await encodeMp3Async(pcm, { Mp3Encoder: ctx.lamejs.Mp3Encoder });
+  assert.deepEqual(asyncMp3, syncMp3);
+  const probed = probeAudio(syncMp3);
+  assert.equal(probed?.format, 'mp3');
+  assert.equal(probed?.contentType, 'audio/mpeg');
+  assert.equal(probed?.parsed.rate, 16000);
+  assert.equal(probed?.parsed.mono, true);
+});
+
+test('attestRefresh pulls from connected ready sources before refreshing the screen', async () => {
+  const { state } = await import('../public/app/state.js');
+  const { renderSources } = await import('../public/app/sources.js');
+  state.META = {
+    ...(state.META || {}),
+    sources: [
+      { id: 'pocket', label: 'Pocket', pull: true, ready: true },
+      { id: 'omi', label: 'Omi', pull: true, ready: true },
+    ],
+  };
+  renderSources(state.META.sources);
+  calls.length = 0;
+  await globalThis.window.attestRefresh();
+  assert.ok(calls.some((u) => u.includes('/api/pocket/import')), 'expected /api/pocket/import');
+  assert.ok(calls.some((u) => u.includes('/api/omi/import')), 'expected /api/omi/import');
+  assert.ok(calls.some((u) => u.includes('/api/recordings')), 'expected /api/recordings');
+});

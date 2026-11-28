@@ -32,6 +32,7 @@ Everything is bring-your-own: there is no Attest-run service. Set secrets with `
 - **About $0.10 per recorded hour** all in: MAI-Transcribe 2 is $0.10 per audio hour, and `gpt-oss-20b` ($0.03 / $0.13 per million tokens in/out) adds about a tenth of a cent for the summary, mind maps, speaker naming and memory facts. See the [route comparison](#compare-routes).
 - **Speaker labels included**, so naming, [voice recognition](using-attest.md#speakers-and-voices), talk balance and the Today prompts all work.
 - **Big files**: MAI takes up to 300 MB / 2 hours per file, and Attest streams large uploads (up to 48 MB) straight from R2.
+- **Format handling**: MAI accepts WAV, MP3 and FLAC. When MAI is selected, Attest's recorder and uploader automatically convert WebM (and other unsupported formats like M4A) to 16 kHz mono 32 kbps MP3 on the device before uploading (~14 MB per hour, keeping the same $0.10/hour cost).
 - **It is the wizard's default** (`npm run setup`, press Enter at the provider and model questions), and the first choice in [Settings](#settings).
 - **Live preview stays cheap**: on OpenRouter the preview always uses plain Whisper (about $0.012 per audio hour), not MAI.
 

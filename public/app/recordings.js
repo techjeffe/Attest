@@ -19,6 +19,7 @@ import { wireVoiceprintButtons } from './voiceprints.js';
 import { eligible, matchRecording, needsManual } from './voicematch.js';
 import { diarizeEligible, detectAndMatch, needsTurns } from './diarize.js';
 import { planEstimate, etaText, loadRates, reportTiming } from './eta.js';
+import { needsMp3ForMai, maiSupportedType, convertToMp3 } from './mp3enc.js';
 
 export async function open(id) {
   state.current = id;
@@ -88,6 +89,18 @@ export async function process(r, { force = false } = {}) {
   // Records how long a finished step took, for the next estimate. A forced retry is not representative.
   const done = (stage, key, started) => { if (!force) reportTiming(stage, key, audio, Date.now() - started); };
   try {
+    if (!r.transcript && r.has_audio !== false && needsMp3ForMai(r.transcriber, state.META?.default_transcriber) && !maiSupportedType(r.content_type)) {
+      step('Converting audio to MP3…');
+      const res = await fetch(`/api/recordings/${r.id}/audio`);
+      if (res.ok) {
+        const mp3 = await convertToMp3(await res.blob());
+        if (mp3) {
+          step('Uploading MP3…');
+          await api(`/recordings/${r.id}/audio`, { method: 'PUT', body: mp3 });
+          r = { ...r, content_type: 'audio/mpeg' };
+        }
+      }
+    }
     if (twoStep) {
       // Transcribe, work out speakers and match voices in this tab, THEN summarize, so names
       // reach the summary.

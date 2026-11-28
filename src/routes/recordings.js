@@ -199,14 +199,16 @@ export async function liveRecover(env, owner, id) {
   return json({ id });
 }
 
-// Finalizes the row liveStart() created: the full-length blob replaces whatever the
-// parts were built from. Only a row still at status='recording' can be finalized, so a
-// stale or retried PUT can never overwrite a recording that is processing or ready.
+// Finalizes the row liveStart() created, or replaces un-transcribed audio (e.g. WebM -> MP3
+// conversion on Retry). Only rows still recording or without a saved transcript can be
+// replaced, so a ready or transcribed recording is never overwritten.
 export async function liveAudio(request, env, owner, id) {
   const rec = await env.DB.prepare(
-    "SELECT id FROM recordings WHERE id = ? AND owner = ? AND status = 'recording'"
+    'SELECT id, status, transcript, duration_ms FROM recordings WHERE id = ? AND owner = ?'
   ).bind(id, owner).first();
-  if (!rec) return fail('not found', 404);
+  if (!rec || (rec.status !== 'recording' && !(['error', 'processing'].includes(rec.status) && !rec.transcript))) {
+    return fail('not found', 404);
+  }
 
   if (Number(request.headers.get('content-length')) > maxUpload(env)) {
     return fail(`audio must be under ${maxUpload(env) / 1048576}MB`, 413);
@@ -217,11 +219,11 @@ export async function liveAudio(request, env, owner, id) {
   const key = `rec/${id}`;
   await env.AUDIO.put(key, buf, { httpMetadata: { contentType } });
 
-  const durationMs = Number(new URL(request.url).searchParams.get('duration_ms')) || null;
+  const durationMs = Number(new URL(request.url).searchParams.get('duration_ms')) || rec.duration_ms || null;
   await env.DB.prepare(
-    "UPDATE recordings SET r2_key = ?, content_type = ?, duration_ms = ?, status = 'uploaded', status_at = ? WHERE id = ? AND owner = ? AND status = 'recording'"
+    "UPDATE recordings SET r2_key = ?, content_type = ?, duration_ms = ?, status = 'uploaded', error = NULL, status_at = ? WHERE id = ? AND owner = ?"
   ).bind(key, contentType, durationMs, Date.now(), id, owner).run();
-  await deleteParts(env, id);
+  if (rec.status === 'recording') await deleteParts(env, id);
   return json({ id });
 }
 /* --- /#7 live transcription --- */
