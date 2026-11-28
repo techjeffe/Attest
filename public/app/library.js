@@ -19,6 +19,7 @@ const find = (id) => state.recordings.find((r) => r.id === id);
 export async function retry(id) {
   const r = await api('/recordings/' + id);
   state.current = id;
+  if (typeof CustomEvent === 'function') document.dispatchEvent?.(new CustomEvent('attest:show-detail'));
   await process(r, { force: true });
   refresh();
 }

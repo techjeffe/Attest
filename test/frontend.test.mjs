@@ -994,3 +994,80 @@ test('attestRefresh pulls from connected ready sources before refreshing the scr
   assert.ok(calls.some((u) => u.includes('/api/omi/import')), 'expected /api/omi/import');
   assert.ok(calls.some((u) => u.includes('/api/recordings')), 'expected /api/recordings');
 });
+
+test('process() recovers and renders the ready recording if POST /process drops after the server finishes', async () => {
+  const { process } = await import('../public/app/recordings.js');
+  const { state } = await import('../public/app/state.js');
+  const prevFetch = globalThis.fetch;
+  const prevMeta = state.META;
+  state.META = { ...(state.META || {}), voice_match_enabled: false, diarize_local: false };
+  state.current = 'rec-drop';
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('/api/recordings/rec-drop/process') && opts?.method === 'POST') {
+      return { ok: false, status: 524, headers: { get: () => 'text/html' }, text: async () => '<html>524</html>' };
+    }
+    if (u.endsWith('/api/recordings/rec-drop')) {
+      return {
+        ok: true,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ id: 'rec-drop', title: 'Recovered', created_at: 1, template: 'meeting', status: 'ready', summary: 'All done.', speakers: [] }),
+      };
+    }
+    return prevFetch(url, opts);
+  };
+  try {
+    await process({ id: 'rec-drop', title: 'Recovered', created_at: 1, template: 'meeting', status: 'error', speakers: [] }, { force: true });
+    const main = elements.get('main').innerHTML;
+    assert.match(main, /All done\./);
+    assert.doesNotMatch(main, /id="retry"/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    state.META = prevMeta;
+  }
+});
+
+test('process() ignores a superseded run when Retry is clicked concurrently', async () => {
+  const { process } = await import('../public/app/recordings.js');
+  const { state } = await import('../public/app/state.js');
+  const prevFetch = globalThis.fetch;
+  const prevMeta = state.META;
+  state.META = { ...(state.META || {}), voice_match_enabled: false, diarize_local: false };
+  state.current = 'rec-race';
+  let releaseFirst;
+  const firstGate = new Promise((r) => { releaseFirst = r; });
+  let postCount = 0;
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.includes('/api/recordings/rec-race/process') && opts?.method === 'POST') {
+      postCount++;
+      if (postCount === 1) {
+        await firstGate;
+        return { ok: false, status: 409, headers: { get: () => 'application/json' }, json: async () => ({ error: 'already processing' }) };
+      }
+      return {
+        ok: true,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ id: 'rec-race', title: 'Raced', created_at: 1, template: 'meeting', status: 'ready', summary: 'Second won.', speakers: [] }),
+      };
+    }
+    if (u.endsWith('/api/recordings/rec-race')) {
+      return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ id: 'rec-race', title: 'Raced', created_at: 1, template: 'meeting', status: 'processing', speakers: [] }) };
+    }
+    return prevFetch(url, opts);
+  };
+  try {
+    const p1 = process({ id: 'rec-race', title: 'Raced', created_at: 1, template: 'meeting', status: 'error', speakers: [] }, { force: true });
+    await new Promise((r) => setTimeout(r, 10));
+    const p2 = process({ id: 'rec-race', title: 'Raced', created_at: 1, template: 'meeting', status: 'error', speakers: [] }, { force: true });
+    await p2;
+    releaseFirst();
+    await p1;
+    const main = elements.get('main').innerHTML;
+    assert.match(main, /Second won\./);
+    assert.doesNotMatch(main, /already processing/);
+  } finally {
+    globalThis.fetch = prevFetch;
+    state.META = prevMeta;
+  }
+});

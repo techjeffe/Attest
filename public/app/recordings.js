@@ -21,7 +21,40 @@ import { diarizeEligible, detectAndMatch, needsTurns } from './diarize.js';
 import { planEstimate, etaText, loadRates, reportTiming } from './eta.js';
 import { needsMp3ForMai, maiSupportedType, convertToMp3 } from './mp3enc.js';
 
+let activeProcess = 0;
+let pollTimer = null;
+
+function stopPoll() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function watchProcessing(id, { intervalMs = 3000, onlyReady = false, expectedCurrent = id, onDone } = {}) {
+  stopPoll();
+  if (!id) return;
+  let busy = false;
+  pollTimer = setInterval(async () => {
+    if (busy || state.current !== expectedCurrent) {
+      if (state.current !== expectedCurrent) stopPoll();
+      return;
+    }
+    busy = true;
+    try {
+      const row = await api('/recordings/' + id);
+      if (state.current !== expectedCurrent) { stopPoll(); return; }
+      const done = row.status === 'ready' || (!onlyReady && (row.status === 'error' || row.hidden));
+      if (done) {
+        stopPoll();
+        if (onDone) onDone(row);
+        else { render(row); refresh(); }
+      }
+    } catch { /* transient network error: keep polling */ }
+    finally { busy = false; }
+  }, intervalMs);
+}
+
 export async function open(id) {
+  stopPoll();
   state.current = id;
   state.currentChat = null;
   await refresh();
@@ -59,6 +92,8 @@ async function recover(r) {
 }
 
 export async function process(r, { force = false } = {}) {
+  const runId = ++activeProcess;
+  stopPoll();
   const q = force ? '?force=1' : '';
   const audio = r.duration_ms || 0;
   const local = Boolean(state.META?.diarize_local);
@@ -70,13 +105,14 @@ export async function process(r, { force = false } = {}) {
     : [['full', modelKey]];
   const plan = planEstimate(stages, audio, await loadRates());
   let at = 0, stepStart = Date.now(), timer = null;
-  const stop = () => { clearInterval(timer); timer = null; };
+  const stop = () => { clearInterval(timer); timer = null; if (runId === activeProcess) stopPoll(); };
   const paintEta = () => {
-    if (!$('eta')) return stop();
+    if (runId !== activeProcess || !$('eta')) return stop();
     $('eta').textContent = etaText(plan, Math.min(at, plan.steps.length - 1), Date.now() - stepStart);
   };
   // Starts a step: `name` picks which estimate step is running; repeated calls with the same name only retitle.
   const step = (t, name) => {
+    if (runId !== activeProcess) return;
     const idx = name ? stages.findIndex(([s]) => s === name) : at;
     if (idx >= 0 && idx !== at) { at = idx; stepStart = Date.now(); }
     $('main').innerHTML = `<h2>${esc(r.title)}</h2><div class="muted">${esc(t)} This runs in your browser tab, so leave it open.</div>
@@ -86,17 +122,33 @@ export async function process(r, { force = false } = {}) {
     paintEta();
     if (!timer) timer = setInterval(paintEta, 1000);
   };
+  const pollFinish = (id) => watchProcessing(id, {
+    intervalMs: 4000,
+    onlyReady: true,
+    expectedCurrent: r.id,
+    onDone: async (row) => {
+      if (runId !== activeProcess) return;
+      activeProcess++;
+      stop();
+      if (row.id !== r.id) state.current = row.id;
+      render(row);
+      await refresh();
+    },
+  });
   // Records how long a finished step took, for the next estimate. A forced retry is not representative.
   const done = (stage, key, started) => { if (!force) reportTiming(stage, key, audio, Date.now() - started); };
   try {
     if (!r.transcript && r.has_audio !== false && needsMp3ForMai(r.transcriber, state.META?.default_transcriber) && !maiSupportedType(r.content_type)) {
       step('Converting audio to MP3…');
       const res = await fetch(`/api/recordings/${r.id}/audio`);
+      if (runId !== activeProcess) return;
       if (res.ok) {
         const mp3 = await convertToMp3(await res.blob());
+        if (runId !== activeProcess) return;
         if (mp3) {
           step('Uploading MP3…');
           await api(`/recordings/${r.id}/audio`, { method: 'PUT', body: mp3 });
+          if (runId !== activeProcess) return;
           r = { ...r, content_type: 'audio/mpeg' };
         }
       }
@@ -107,27 +159,35 @@ export async function process(r, { force = false } = {}) {
       step('Transcribing…');
       let t0 = Date.now();
       const first = await api(`/recordings/${r.id}/process?stop_after=transcript${force ? '&force=1' : ''}`, { method: 'POST' });
+      if (runId !== activeProcess) return;
       done('transcribe', r.transcriber || '', t0);
       // A long recording may have come back as several conversations (or trimmed): carry each through.
       const kids = first.split_into || [first.id];
       let out = null, shown = null;
       for (const [k, kid] of kids.entries()) {
         const t = kid === first.id ? first : await api('/recordings/' + kid);
+        if (runId !== activeProcess) return;
         const of = kids.length > 1 ? ` (${k + 1} of ${kids.length})` : '';
         t0 = Date.now();
         if (local && needsTurns(t) && (diarizeEligible(t) || diarizeEligible(t, { manual: true }))) {
           step('Detecting speakers…' + of, 'diarize');
           const row = await detectAndMatch(t, { manual: true, onStatus: (m) => step(m + of, 'diarize') });
+          if (runId !== activeProcess) return;
           if (row) done('diarize', '', t0);
         } else if (diarizeEligible(t)) {
           await detectAndMatch(t, { onStatus: (m) => step(m + of, 'diarize') });
+          if (runId !== activeProcess) return;
         } else if (eligible(t)) {
           await matchRecording(t, (m) => step(m + of, 'match'));
+          if (runId !== activeProcess) return;
           done('match', '', t0);
         }
         step('Summarizing…' + of, 'summarize');
         t0 = Date.now();
+        if (kids.length === 1) pollFinish(t.id);
         out = await api(`/recordings/${t.id}/process${kid === r.id ? q : ''}`, { method: 'POST' });
+        if (runId !== activeProcess) return;
+        stopPoll();
         done('summarize', modelKey, t0);
         shown = shown || out;
       }
@@ -137,14 +197,24 @@ export async function process(r, { force = false } = {}) {
     } else {
       step('Transcribing and summarizing…', 'full');
       const t0 = Date.now();
+      pollFinish(r.id);
       const out = await api(`/recordings/${r.id}/process${q}`, { method: 'POST' });
+      if (runId !== activeProcess) return;
       done('full', modelKey, t0);
       stop();
       if (out.id !== r.id) { state.current = out.id; await refresh(); } // it was split into several: show the first
       render(out);
     }
   } catch (e) {
+    if (runId !== activeProcess) return;
     stop();
+    const latest = await api('/recordings/' + r.id).catch(() => null);
+    if (runId !== activeProcess) return;
+    if (latest?.status === 'ready') {
+      render(latest);
+      refresh();
+      return;
+    }
     render({ ...r, status: 'error', error: e.message });
   }
   refresh();
@@ -196,6 +266,7 @@ function shapeButtons(r) {
 }
 
 export function render(r) {
+  stopPoll();
   const tasks = r.action_items || [];
   clearTicks();
   // The live preview is only useful while recording; once any recording's real
@@ -388,6 +459,9 @@ export function render(r) {
   $('ask').onclick = doAsk;
   $('q').onkeydown = (e) => { if (e.key === 'Enter') doAsk(); };
   wireVoiceprintButtons(r).catch(() => {});
+  if (r.id && (r.status === 'processing' || r.status === 'transcribed') && state.current === r.id) {
+    watchProcessing(r.id);
+  }
 }
 
 // "Who is this?": a dropdown from a speaker chip. Pick someone Attest already knows, or add a new
