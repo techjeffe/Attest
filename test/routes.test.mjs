@@ -1483,7 +1483,12 @@ test('POST /:id/reassign moves turns to an existing or a new speaker, keeps name
   assert.equal((await go({ segments: [0], to: 'A' })).status, 409);
 });
 
-test('the auto brief prompt lists acknowledged items so the model does not repeat them', async () => {
+// The brief only reads the last few days, counted from the real clock, so a test with dated recordings
+// has to hold the clock still or it starts failing once those dates age out of the window.
+const pinClock = (t) => t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-11T12:00:00Z') });
+
+test('the auto brief prompt lists acknowledged items so the model does not repeat them', async (t) => {
+  pinClock(t);
   const { env, store } = fakeEnv({ recordings: todayRecs() });
   store.brief_acks.push({ owner: ME, key: 'send the deck to ben', created_at: Date.now() });
   const calls = [];
@@ -2030,7 +2035,8 @@ test('Ask never cites a recording that was split or joined away, even if the vec
   assert.deepEqual(out.sources, []);
 });
 
-test("the daily brief is written from the computed open commitments, in the fixed sections, weighted to the last days", async () => {
+test("the daily brief is written from the computed open commitments, in the fixed sections, weighted to the last days", async (t) => {
+  pinClock(t);
   const items = [{ task: 'Send the contract', owner: 'Jeff', due: '2026-11-05' }, { task: 'Review budget', owner: 'Ben', due: null }, { task: 'Book venue', owner: 'Jeff', due: '2026-11-11' }];
   const { env } = fakeEnv({ recordings: [rec({ id: 'b1', status: 'ready', title: 'Planning', created_at: Date.parse('2026-11-09T10:00:00Z'), summary: 's', transcript: 't', speakers: '[]', action_items: JSON.stringify(items) })] });
   const calls = [];
@@ -2061,7 +2067,8 @@ test('POST /api/speakers/clean-placeholders un-names "Speaker K", keeps real and
   assert.equal(store.recordings.find((r) => r.id === 'x3').speakers.includes('Speaker K'), true, 'another owner is untouched');
 });
 
-test('the weekly review is written in fixed sections from the computed open commitments', async () => {
+test('the weekly review is written in fixed sections from the computed open commitments', async (t) => {
+  pinClock(t);
   const { env } = fakeEnv({ recordings: [rec({ id: 'w1', status: 'ready', title: 'Sync', created_at: Date.parse('2026-11-09T10:00:00Z'), summary: 's', transcript: 't', speakers: '[]', action_items: JSON.stringify([{ task: 'Ship it', owner: 'Jeff', due: '2026-11-05' }]) })] });
   const calls = [];
   await withFetch(() => post('/api/today/brief', { kind: 'weekly', date: '2026-11-11', me: 'Jeff' }, env), llmOk(calls));
