@@ -181,3 +181,138 @@ export function reassignSegments(segments, speakers, indices, to) {
   const removed = (speakers || []).filter((sp) => !order.includes(sp.label) && sp.name).map((sp) => sp.name);
   return { segments: moved, speakers: next, target, removed };
 }
+
+const SPLIT_LABELS = 'ABCDEFGHIJKL';
+const normChars = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+// Pure: groups segments into contiguous chunks bounded by char length and segment count.
+export function chunkSegmentsForSplit(segments, maxChars = 50000, maxCount = 200) {
+  const chunks = [];
+  let cur = [];
+  let chars = 0;
+  for (let i = 0; i < (segments || []).length; i++) {
+    const len = String(segments[i]?.text || '').length + 12;
+    if (cur.length && (cur.length >= maxCount || chars + len > maxChars)) {
+      chunks.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push({ i, text: String(segments[i]?.text || '').trim() });
+    chars += len;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
+// Pure: applies LLM turn-splitting output to `segments` without ever dropping or altering text.
+// `turns` is [{seg, speaker, text?}, ...]. Multi-turn splits inside one segment are accepted only
+// when the joined pieces match the original segment's alphanumeric characters; timestamps are
+// interpolated proportionally by character length.
+export function applyTurnSplits(segments, turns) {
+  const segs = Array.isArray(segments) ? segments : [];
+  if (!segs.length || !Array.isArray(turns) || !turns.length) return segs;
+
+  const bySeg = new Map();
+  for (const t of turns) {
+    const idx = Number(t?.seg);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= segs.length) continue;
+    if (!bySeg.has(idx)) bySeg.set(idx, []);
+    bySeg.get(idx).push(t);
+  }
+
+  const labelMap = new Map();
+  const normLabel = (raw) => {
+    const key = String(raw ?? '').trim() || 'A';
+    if (!labelMap.has(key)) {
+      labelMap.set(key, SPLIT_LABELS[Math.min(labelMap.size, SPLIT_LABELS.length - 1)]);
+    }
+    return labelMap.get(key);
+  };
+
+  const out = [];
+  let prevSpeaker = 'A';
+  for (let i = 0; i < segs.length; i++) {
+    const orig = segs[i];
+    const entries = bySeg.get(i);
+    if (!entries || !entries.length) {
+      out.push({ ...orig, speaker: prevSpeaker });
+      continue;
+    }
+    const pieces = entries.filter((e) => String(e?.text || '').trim());
+    if (entries.length > 1 && pieces.length > 1) {
+      const joined = pieces.map((e) => String(e.text).trim()).join(' ');
+      if (normChars(joined) && normChars(joined) === normChars(orig.text)) {
+        const total = pieces.reduce((sum, e) => sum + String(e.text).trim().length, 0) || 1;
+        const hasTimes = Number.isFinite(orig.start) && Number.isFinite(orig.end) && orig.end >= orig.start;
+        const dur = hasTimes ? orig.end - orig.start : 0;
+        let offset = 0;
+        for (const p of pieces) {
+          const text = String(p.text).trim();
+          const spk = normLabel(p.speaker);
+          prevSpeaker = spk;
+          const start = hasTimes ? orig.start + dur * (offset / total) : orig.start;
+          offset += text.length;
+          const end = hasTimes ? orig.start + dur * (offset / total) : orig.end;
+          out.push({ ...orig, speaker: spk, text, start, end });
+        }
+        continue;
+      }
+    }
+    const spk = normLabel(entries[0].speaker);
+    prevSpeaker = spk;
+    out.push({ ...orig, speaker: spk });
+  }
+  return out;
+}
+
+function splitTurnsPrompt() {
+  return [
+    'You are splitting a single-speaker transcript into separate speakers based on conversational turns, Q&A, topic/perspective shifts, and back-and-forth dialogue.',
+    'Each input line is `[index] text`.',
+    'Assign short speaker labels A, B, C, ... (max 12, A through L) in order of first appearance.',
+    '- If a segment is spoken by one person, return {"seg": index, "speaker": "A"} (omit "text").',
+    '- If a segment contains a speaker change mid-segment, split it at sentence boundaries into multiple entries in order, each with "seg", "speaker", and "text" (the exact substring for that turn, so joining them reproduces the original segment text).',
+    '- If the whole transcript is genuinely a single person (e.g. a solo monologue or voice memo), keep every segment as "A".',
+    '- Never invent, paraphrase, or drop words.',
+    'Return strict JSON: {"turns":[{"seg":0,"speaker":"A"}]}.',
+  ].join('\n');
+}
+
+// LLM text-only speaker splitting for audio-less recordings (e.g. Omi imports) where the
+// source returned a single speaker. Returns the relabeled/split segments.
+export async function splitSpeakersByText(env, segments) {
+  const chunks = chunkSegmentsForSplit(segments);
+  const allTurns = [];
+  let tail = [];
+  for (const chunk of chunks) {
+    const lines = chunk.map((c) => `[${c.i}] ${c.text}`).join('\n');
+    const ctx = tail.length
+      ? `Previous turns for speaker label continuity:\n${tail.map((t) => `${t.speaker}: ${t.text}`).join('\n')}\n\n`
+      : '';
+    try {
+      const res = await llmFetch(env, {
+        model: defaultModel(env),
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: splitTurnsPrompt() },
+          { role: 'user', content: `${ctx}Segments to label:\n${lines}` },
+        ],
+      });
+      if (!res.ok) {
+        console.error('text speaker split failed:', res.status, (await res.text()).slice(0, 200));
+        continue;
+      }
+      const parsed = parseJsonLoose((await res.json()).choices[0].message.content);
+      const turns = Array.isArray(parsed?.turns) ? parsed.turns : [];
+      allTurns.push(...turns);
+      const chunkOut = applyTurnSplits(
+        chunk.map((c) => segments[c.i]),
+        turns.map((t) => ({ ...t, seg: chunk.findIndex((c) => c.i === Number(t?.seg)) }))
+      );
+      tail = chunkOut.slice(-2).map((s) => ({ speaker: s.speaker, text: s.text }));
+    } catch (e) {
+      console.error('text speaker split error:', e?.message || e);
+    }
+  }
+  return allTurns.length ? applyTurnSplits(segments, allTurns) : segments;
+}

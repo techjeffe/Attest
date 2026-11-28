@@ -834,6 +834,48 @@ test('isListedFact: named people always, unnamed only for a week after the recor
   assert.equal(isListedFact({ person: '', created_at: now - 30 * 86400000 }, now), false);
 });
 
+import { chunkSegmentsForSplit, applyTurnSplits } from '../src/speakers.js';
+
+test('chunkSegmentsForSplit bounds chunks by count and character length', () => {
+  const segs = Array.from({ length: 5 }, (_, i) => ({ speaker: 'A', text: 'x'.repeat(50), start: i, end: i + 1 }));
+  const byCount = chunkSegmentsForSplit(segs, 10000, 2);
+  assert.deepEqual(byCount.map((c) => c.map((x) => x.i)), [[0, 1], [2, 3], [4]]);
+  const byChars = chunkSegmentsForSplit(segs, 130, 10);
+  assert.deepEqual(byChars.map((c) => c.map((x) => x.i)), [[0, 1], [2, 3], [4]]);
+});
+
+test('applyTurnSplits relabels turns, splits mid-segment with interpolated times, and never drops text', () => {
+  const segs = [
+    { speaker: 'A', text: 'Hey, how did the call go?', start: 0, end: 4 },
+    { speaker: 'A', text: 'Pretty well. Did they sign? Yes they did.', start: 4, end: 14 },
+    { speaker: 'A', text: 'Awesome news.', start: 14, end: 16 },
+    { speaker: 'A', text: 'Let us celebrate.', start: 16, end: 18 },
+  ];
+  const out = applyTurnSplits(segs, [
+    { seg: 0, speaker: 'A' },
+    { seg: 1, speaker: 'B', text: 'Pretty well.' },
+    { seg: 1, speaker: 'A', text: 'Did they sign?' },
+    { seg: 1, speaker: 'B', text: 'Yes they did.' },
+    // seg 2 omitted intentionally -> inherits prevSpeaker ('B')
+    // seg 3 has altered words -> falls back to unsplit original text
+    { seg: 3, speaker: 'A', text: 'Let us' },
+    { seg: 3, speaker: 'B', text: 'party.' },
+  ]);
+  assert.equal(out.length, 6);
+  assert.deepEqual(out.map((s) => [s.speaker, s.text]), [
+    ['A', 'Hey, how did the call go?'],
+    ['B', 'Pretty well.'],
+    ['A', 'Did they sign?'],
+    ['B', 'Yes they did.'],
+    ['B', 'Awesome news.'],
+    ['A', 'Let us celebrate.'],
+  ]);
+  assert.equal(out[1].start, 4);
+  assert.ok(out[1].end > 4 && out[1].end < 14);
+  assert.equal(out[2].start, out[1].end);
+  assert.equal(out[3].end, 14);
+});
+
 import { isPlaceholderName } from '../src/text.js';
 test('isPlaceholderName: placeholders with a digit or a single letter, never real names', () => {
   for (const n of ['Speaker 0', 'Speaker K', 'speaker_01', 'SPEAKER J', 'Unknown', 'Unknown 3', 'User 2', 'spk b', ' Speaker  ']) assert.equal(isPlaceholderName(n), true, n);

@@ -2,16 +2,26 @@
 // OpenAI; set LLM_BASE_URL (+ LLM_API_KEY) to use any OpenAI-compatible API, e.g.
 // OpenRouter. Transcription has its own STT_BASE_URL / STT_API_KEY below.
 
+const openRouterHeaders = (url) => (String(url || '').includes('openrouter.ai')
+  ? { 'HTTP-Referer': 'https://github.com/jeffeberhard/Attest', 'X-Title': 'Attest' }
+  : {});
+
 export const llmUrl = (env) => `${(env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')}/chat/completions`;
 
 export const llmHeaders = (env) => ({
   authorization: `Bearer ${env.LLM_API_KEY || env.OPENAI_API_KEY}`,
   'content-type': 'application/json',
+  ...openRouterHeaders(env.LLM_BASE_URL),
 });
 
 // Speech-to-text endpoint. Defaults to OpenAI; set STT_BASE_URL (+ STT_API_KEY) for an
 // OpenAI-compatible one such as OpenRouter's /audio/transcriptions.
 export const sttUrl = (env) => `${(env.STT_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '')}/audio/transcriptions`;
+export const sttHeaders = (env, extra = {}) => ({
+  authorization: `Bearer ${env.STT_API_KEY || env.OPENAI_API_KEY}`,
+  ...openRouterHeaders(env.STT_BASE_URL),
+  ...extra,
+});
 // Providers (OpenRouter especially) answer 429 with a short Retry-After. Wait it out and
 // try again a few times rather than failing the whole transcription. `attempt` must build a
 // fresh request each call (a streamed body can't be re-sent).
@@ -27,7 +37,7 @@ export async function withRateLimitRetry(attempt, { tries = 4, maxWaitMs = 8000,
 }
 
 export const sttFetch = (env, fd) => withRateLimitRetry(() => fetch(sttUrl(env), {
-  method: 'POST', headers: { authorization: `Bearer ${env.STT_API_KEY || env.OPENAI_API_KEY}` }, body: fd,
+  method: 'POST', headers: sttHeaders(env), body: fd,
 }));
 
 export const llmFetch = (env, body) =>

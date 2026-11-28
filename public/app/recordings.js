@@ -238,7 +238,8 @@ export function render(r) {
       ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
       ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
       ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">Recognise voices</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
-      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}</div>
+      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
+      ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${transcriptCard(r)}
     <h3>Ask Attest</h3>
     <div class="card-box">
@@ -288,6 +289,23 @@ export function render(r) {
   };
   runButton('vm-run', 'Recognise voices', (o) => matchRecording(r, o.onStatus, o));
   runButton('dz-run', needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers', (o) => detectAndMatch(r, o));
+  if ($('split-run')) $('split-run').onclick = async () => {
+    $('split-run').disabled = true;
+    $('vm-status').textContent = 'Splitting speakers…';
+    try {
+      const out = await api(`/recordings/${r.id}/split-speakers`, { method: 'POST' });
+      if (out.split_changed === false) {
+        $('split-run').disabled = false;
+        $('vm-status').textContent = 'Only one speaker detected.';
+        return;
+      }
+      render(out);
+      refresh();
+    } catch (e) {
+      $('split-run').disabled = false;
+      $('vm-status').textContent = e.message;
+    }
+  };
   if ($('recover')) $('recover').onclick = () => recover(r);
   if ($('retry')) $('retry').onclick = () => process(r, { force: true });
   if ($('reset-names')) $('reset-names').onclick = async () => {

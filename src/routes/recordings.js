@@ -1,6 +1,6 @@
 // Recording lifecycle: upload -> transcribe -> summarize -> read/delete.
 
-import { llmFetch, sttFetch, sttUrl, withRateLimitRetry } from '../llm.js';
+import { llmFetch, sttFetch, sttUrl, sttHeaders, withRateLimitRetry } from '../llm.js';
 import { sttDiarizes, openRouterSegments, localSegments, usesOpenRouterStt } from '../stt.js';
 import { jsonAudioBody, base64Length, withLength } from '../stream.js';
 import { MAX_UPLOAD, MIN_SEGMENTS_FOR_TURNS, contextChars, localDiarize, maxUpload, modelById, transcriberById, previewTranscriber, defaultModel, effectiveTranscriber } from '../config.js';
@@ -10,7 +10,7 @@ import { diarizeToText, parseJsonLoose, safeParse, STALE_PROCESSING_MS } from '.
 import { buildSystemPrompt } from '../prompts.js';
 import { normalizeActionItems } from '../insights.js';
 import { guardOn, cleanText, cleanSegments } from '../hallucination.js';
-import { nameSpeakers, rebuildTranscript, anonymousSpeakers, reassignSegments } from '../speakers.js';
+import { nameSpeakers, rebuildTranscript, anonymousSpeakers, reassignSegments, splitSpeakersByText } from '../speakers.js';
 import { selectVoiceprints, speakerRefsForm, matchedSpeakerRefs, normalizeEmbedding, matchVoices, applyVoiceMatches } from '../voiceprints.js';
 import { VOICE_MODEL } from '../config.js';
 import { normalizeFacts } from '../memory.js';
@@ -248,7 +248,7 @@ async function transcribeBig(env, rec) {
     const body = withLength(jsonAudioBody(obj.body, head, tail),
       new TextEncoder().encode(head + tail).length + base64Length(obj.size));
     return fetch(sttUrl(env), {
-      method: 'POST', headers: { authorization: `Bearer ${env.STT_API_KEY || env.OPENAI_API_KEY}`, 'content-type': 'application/json' }, body,
+      method: 'POST', headers: sttHeaders(env, { 'content-type': 'application/json' }), body,
     });
   };
   const sendRetrying = (diarize) => withRateLimitRetry(() => send(diarize));
@@ -399,6 +399,25 @@ export async function process(env, id, owner, { stopAfter, force } = {}) {
       segments = rec.segments || [];
       transcript = rec.transcript;
       speakers = rec.speakers || [];
+      // Audio-less imports (e.g. Omi) that arrive with a single speaker: try text-based turn
+      // splitting before shaping/summarizing so multi-person calls are not collapsed into one voice.
+      const oneSpeaker = new Set(segments.map((s) => s.speaker || 'A')).size <= 1;
+      if (!rec.r2_key && segments.length >= MIN_SEGMENTS_FOR_TURNS && oneSpeaker && !speakers.some((s) => s.confirmed)) {
+        const split = await splitSpeakersByText(env, segments);
+        if (new Set(split.map((s) => s.speaker || 'A')).size > 1) {
+          segments = split;
+          const raw = diarizeToText(segments);
+          try { speakers = await nameSpeakers(env, owner, segments, raw); }
+          catch (e) { console.error('speaker naming failed, keeping anonymous labels:', e?.message || e); speakers = anonymousSpeakers(segments); }
+          transcript = rebuildTranscript(segments, speakers, raw);
+          await env.DB.batch([
+            env.DB.prepare('UPDATE recordings SET transcript=?, segments=?, speakers=?, status_at=? WHERE id=? AND owner=?')
+              .bind(transcript, JSON.stringify(segments), JSON.stringify(speakers), Date.now(), id, owner),
+            env.DB.prepare('DELETE FROM transcript_fts WHERE id = ?').bind(id),
+            env.DB.prepare('INSERT INTO transcript_fts (id, title, transcript) VALUES (?,?,?)').bind(id, rec.title, transcript),
+          ]);
+        }
+      }
     } else {
       if (!rec.r2_key) throw new Error('no audio or transcript to work from');
       const obj = await env.AUDIO.get(rec.r2_key);
@@ -756,6 +775,36 @@ export async function resetSpeakers(env, owner, id) {
     env.DB.prepare('INSERT INTO transcript_fts (id, title, transcript) VALUES (?,?,?)').bind(id, rec.title, transcript),
   ]);
   return json({ ...(await readRow(env, id, owner)), voice_changed: rec.status === 'ready' });
+}
+
+// POST /:id/split-speakers: LLM text-based turn splitting for audio-less recordings (e.g. Omi)
+// where the source returned a single speaker. Relabels/splits segments, runs evidence-only
+// naming, and rebuilds the transcript.
+export async function splitSpeakers(env, owner, id) {
+  const rec = await readRow(env, id, owner);
+  if (!rec) return fail('not found', 404);
+  if (!['ready', 'transcribed'].includes(rec.status)) return fail('recording is not ready', 409);
+  if (rec.r2_key) return fail('recording has audio; use speaker detection instead', 409);
+  const segs = Array.isArray(rec.segments) ? rec.segments : [];
+  if (segs.length < MIN_SEGMENTS_FOR_TURNS) return fail('recording has too few segments to split', 409);
+  if ((rec.speakers || []).some((s) => s.confirmed)) return fail('recording has confirmed speaker names; clear them first', 409);
+
+  const split = await splitSpeakersByText(env, segs);
+  if (new Set(split.map((s) => s.speaker || 'A')).size <= 1) {
+    return json({ ...rec, split_changed: false });
+  }
+  const raw = diarizeToText(split);
+  let speakers;
+  try { speakers = await nameSpeakers(env, owner, split, raw); }
+  catch (e) { console.error('speaker naming failed, keeping anonymous labels:', e?.message || e); speakers = anonymousSpeakers(split); }
+  const transcript = rebuildTranscript(split, speakers, raw);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE recordings SET segments = ?, speakers = ?, transcript = ?, voice_match = ? WHERE id = ? AND owner = ?')
+      .bind(JSON.stringify(split), JSON.stringify(speakers), transcript, null, id, owner),
+    env.DB.prepare('DELETE FROM transcript_fts WHERE id = ?').bind(id),
+    env.DB.prepare('INSERT INTO transcript_fts (id, title, transcript) VALUES (?,?,?)').bind(id, rec.title, transcript),
+  ]);
+  return json({ ...(await readRow(env, id, owner)), voice_changed: rec.status === 'ready', split_changed: true });
 }
 
 // POST /:id/voice-match {model, speakers:[{label, embedding, speech_ms}]} (#24). The browser

@@ -26,7 +26,7 @@ import { VISIBLE } from './conversations.js';
 import { mergeNow, undoReshape } from './routes/reshape.js';
 import { effectiveStatus, safeParse } from './text.js';
 import {
-  upload, process as processRecording, audio, remove, voiceMatch, resummarize, setActionDone, speakerTurns, resetSpeakers, reassign,
+  upload, process as processRecording, audio, remove, voiceMatch, resummarize, setActionDone, speakerTurns, resetSpeakers, reassign, splitSpeakers,
   liveStart, liveChunk, liveAudio, livePart, liveRecover, setArea, backfillAreas, reshapeNow,
 } from './routes/recordings.js';
 import { cleanPlaceholderSpeakers, listPeople, createPerson, mergePeople, renamePerson, confirmSpeaker, enrollVoiceprint, deleteVoiceprint, clearVoiceprints, listVoiceprints, voiceprintAudio, putVoiceprintEmbedding } from './routes/people.js';
@@ -227,6 +227,9 @@ export default {
 
       if (rest && rest.endsWith('/reset-speakers') && m === 'POST')
         return resetSpeakers(env, owner, rest.slice(0, -'/reset-speakers'.length));
+
+      if (rest && rest.endsWith('/split-speakers') && m === 'POST')
+        return splitSpeakers(env, owner, rest.slice(0, -'/split-speakers'.length));
 
       if (rest && rest.endsWith('/resummarize') && m === 'POST')
         return resummarize(env, rest.slice(0, -'/resummarize'.length), owner);

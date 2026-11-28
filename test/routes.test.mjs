@@ -2114,3 +2114,51 @@ test('checking off a to-do from a stale page ticks the task it meant, never what
   assert.match((await gone.json()).error, /refresh/);
   assert.deepEqual(done(), [false, true, true], 'nothing was ticked');
 });
+
+test('POST /api/recordings/:id/split-speakers splits single-speaker audio-less recordings and guards invalid states', async () => {
+  const segs = [
+    { speaker: 'A', text: 'Hey Jeff, how is the project?', start: 0, end: 5 },
+    { speaker: 'A', text: 'Going well! Want to review? Sure.', start: 5, end: 15 },
+    { speaker: 'A', text: 'Let us look at the numbers.', start: 15, end: 20 },
+    { speaker: 'A', text: 'Sounds good to me.', start: 20, end: 24 },
+  ];
+  const omi = rec({
+    id: 'sp1', status: 'ready', r2_key: '', content_type: 'audio/none', omi_id: 'omi-sp1',
+    segments: JSON.stringify(segs),
+    speakers: JSON.stringify([{ label: 'A', name: null, evidence: '', confirmed: false }]),
+    transcript: 'Unknown 1: Hey Jeff, how is the project?',
+  });
+  const withAudio = rec({ id: 'sp2', status: 'ready', r2_key: 'rec/sp2.webm', segments: JSON.stringify(segs) });
+  const { env, store } = fakeEnv({ recordings: [omi, withAudio] });
+
+  const rejectAudio = await post('/api/recordings/sp2/split-speakers', {}, env);
+  assert.equal(rejectAudio.status, 409);
+
+  let llmCall = 0;
+  const res = await withFetch(() => post('/api/recordings/sp1/split-speakers', {}, env), async () => {
+    llmCall++;
+    if (llmCall === 1) {
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({
+          turns: [
+            { seg: 0, speaker: 'A' },
+            { seg: 1, speaker: 'B', text: 'Going well!' },
+            { seg: 1, speaker: 'A', text: 'Want to review?' },
+            { seg: 1, speaker: 'B', text: 'Sure.' },
+            { seg: 2, speaker: 'A' },
+            { seg: 3, speaker: 'B' },
+          ],
+        }) } }],
+      }));
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"speakers":[]}' } }] }));
+  });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.split_changed, true);
+  assert.equal(body.voice_changed, true);
+  assert.equal(body.speakers.length, 2);
+  const savedSegs = JSON.parse(store.recordings[0].segments);
+  assert.equal(savedSegs.length, 6);
+  assert.deepEqual(savedSegs.map((s) => s.speaker), ['A', 'B', 'A', 'B', 'A', 'B']);
+});
