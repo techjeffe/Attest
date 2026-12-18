@@ -422,8 +422,8 @@ test('voice matching runs by itself only on recordings up to 15 minutes; longer 
   assert.equal(eligible({ ...base, duration_ms: 41 * min }, { manual: true }), true, 'but the button can');
   assert.equal(eligible({ ...base, duration_ms: 100 * min }, { manual: true }), false, 'beyond the decode ceiling nothing runs');
   assert.equal(needsManual({ ...base, duration_ms: 41 * min }), true);
-  assert.equal(needsManual({ ...base, duration_ms: 5 * min }), false, 'short ones are automatic, no button');
-  assert.equal(needsManual({ ...base, duration_ms: 41 * min, voice_match: { scores: [] } }), false, 'already matched');
+  assert.equal(needsManual({ ...base, duration_ms: 5 * min }), true, 'short ones are automatic, but the button is there to run it again');
+  assert.equal(needsManual({ ...base, duration_ms: 41 * min, voice_match: { scores: [] } }), true, 'already matched: offered again, e.g. after enrolling someone new');
   assert.equal(needsManual({ ...base, duration_ms: 100 * min }), false);
 
   assert.equal(eligible({ ...base, duration_ms: 5 * min, segments: [] }), false);

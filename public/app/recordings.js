@@ -300,7 +300,7 @@ export function render(r) {
     <div class="row" style="margin-top:8px;gap:6px"><span class="muted" id="vm-status"></span>${r.voice_changed
       ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
       ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
-      ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">Recognise voices</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
+      ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">' + (r.voice_match ? 'Re-run voice recognition' : 'Recognise voices') + '</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
       ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
       ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${r.status === 'recording' || r.has_audio === false ? '' : playerHtml(r)}
@@ -358,7 +358,7 @@ export function render(r) {
       else { btn.textContent = label; btn.onclick = null; if ($('vm-status') && !$('vm-status').textContent) note('Nothing to change.'); }
     };
   };
-  runButton('vm-run', 'Recognise voices', (o) => matchRecording(r, o.onStatus, o));
+  runButton('vm-run', r.voice_match ? 'Re-run voice recognition' : 'Recognise voices', (o) => matchRecording(r, o.onStatus, o));
   runButton('dz-run', needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers', (o) => detectAndMatch(r, o));
   if ($('split-run')) $('split-run').onclick = async () => {
     $('split-run').disabled = true;
