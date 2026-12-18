@@ -76,3 +76,28 @@ export function joinMp3(parsed) {
   const all = parsed.flatMap((p) => p.frames.map((f) => p.buf.subarray(f.off, f.off + f.len)));
   return { data: concat(all), durationMs: parsed.reduce((n, p) => n + p.durationMs, 0) };
 }
+
+// Reads an MP3 of any size in slices without ever holding it whole: `read(offset, length)` returns
+// the bytes (an R2 range read). Each slice ends on a frame boundary and is at most `targetBytes` and
+// `maxMs` long, so it can be sent to a transcriber on its own. Yields {data, startMs, durationMs}.
+// Throws if the bytes are not readable MP3.
+export async function* mp3Slices(read, size, targetBytes, maxMs) {
+  let off = 0, startMs = 0;
+  while (off < size) {
+    const rest = size - off;
+    const buf = await read(off, Math.min(rest, targetBytes + 4096)); // slack: one whole frame past the target
+    const p = parseMp3(buf);
+    if (!p) throw new Error('not readable MP3 audio');
+    const last = rest <= targetBytes + 4096; // the buffer holds everything that is left
+    const per = (p.version === 3 ? 1152 : 576) / p.rate * 1000;
+    const begin = p.frames[0].off;
+    const take = p.frames.filter((f) => f.off + f.len <= (last ? buf.length : targetBytes) && f.ms - p.frames[0].ms < maxMs);
+    if (!take.length) throw new Error('not readable MP3 audio');
+    const end = take[take.length - 1].off + take[take.length - 1].len;
+    const done = last && take.length === p.frames.length;
+    yield { data: buf.subarray(begin, end), startMs: Math.round(startMs), durationMs: Math.round(take.length * per) };
+    startMs += take.length * per;
+    if (done) return;
+    off += end;
+  }
+}

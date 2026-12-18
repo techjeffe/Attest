@@ -5,6 +5,11 @@ export const MAX_UPLOAD = 24 * 1024 * 1024; // OpenAI transcription cap is 25MB
 // so only Attest's own buffering limits uploads there: the upload handlers hold the file in
 // memory (128MB Worker limit), so stay well under half of it.
 export const MAX_UPLOAD_OPENROUTER = 48 * 1024 * 1024;
+// A device import streams straight into R2 and never sits in memory, so it may be far bigger than an
+// upload. Processing then cuts an MP3 into slices (src/audio/mp3.js) that each fit the transcriber.
+export const MAX_IMPORT_BYTES = 400 * 1024 * 1024;
+export const SLICE_BYTES = 20 * 1024 * 1024;
+export const SLICE_MS = 60 * 60000; // a slice never runs past an hour, whatever the bitrate
 // Local mode (npm run local, with oMLX or similar): no provider cap, only the Worker's memory.
 export const MAX_UPLOAD_LOCAL = 96 * 1024 * 1024;
 export const isLocal = (env) => String(env?.LOCAL_MODE || '').toLowerCase() === 'true';

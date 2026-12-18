@@ -2162,3 +2162,55 @@ test('POST /api/recordings/:id/split-speakers splits single-speaker audio-less r
   assert.equal(savedSegs.length, 6);
   assert.deepEqual(savedSegs.map((s) => s.speaker), ['A', 'B', 'A', 'B', 'A', 'B']);
 });
+
+test('a recording over the upload cap is cut into MP3 slices, transcribed one by one, and stitched onto one timeline', async () => {
+  const frames = 180_000; // 108 min of the real Pocket format, 26 MB: over OpenAI's 24 MB cap, so cut by the hour
+  const bytes = new Uint8Array(frames * 144);
+  for (let i = 0; i < frames; i++) bytes.set([0xFF, 0xF3, 0x48, 0xC4], i * 144);
+  const { env, audio, store } = fakeEnv({ recordings: [rec({ status: 'uploaded', transcriber: 'gpt-4o-transcribe-diarize', content_type: 'audio/mpeg', duration_ms: 6_480_000 })] });
+  audio['rec/r1'] = bytes;
+  const get = env.AUDIO.get;
+  env.AUDIO.get = async (k, opts) => k !== 'rec/r1' ? get(k, opts) : {
+    size: bytes.length,
+    arrayBuffer: async () => (opts?.range ? bytes.slice(opts.range.offset, opts.range.offset + opts.range.length) : bytes.slice()).buffer,
+  };
+  const sizes = [];
+  const impl = async (url, init) => {
+    if (String(url).endsWith('/audio/transcriptions')) {
+      sizes.push(init.body.get('file').size);
+      return new Response(JSON.stringify({ text: 'x', segments: [{ speaker: 'A', text: 'one', start: 0, end: 5 }, { speaker: 'B', text: 'two', start: 5, end: 9 }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: 'T', summary: 's', action_items: [] }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const res = await withFetch(() => call('/api/recordings/r1/process?stop_after=transcript', { method: 'POST' }, env), impl);
+  assert.equal(res.status, 200);
+  assert.equal(sizes.length, 2, 'two transcriptions, one per slice');
+  assert.ok(sizes.every((n) => n <= 24 * 1048576), 'each slice fits the upload cap');
+  assert.equal(sizes[0] + sizes[1], bytes.length);
+  const row = store.recordings.find((r) => r.id === 'r1');
+  const segs = JSON.parse(row.segments);
+  assert.equal(segs.length, 4);
+  assert.equal(segs[2].start, 3600, 'the second slice starts an hour in');
+  assert.equal(segs[3].end, 3609);
+  assert.deepEqual(segs.map((s) => s.speaker), ['A', 'B', 'C', 'D'], 'each slice keeps its own speakers, never merged by accident');
+});
+
+test('a big Pocket download is streamed into R2 instead of skipped', async () => {
+  const { env, audio, store } = fakeEnv({});
+  env.POCKET_API_KEY = 'pk_x';
+  const big = new Uint8Array(30 * 1048576).fill(7);
+  const impl = async (url) => {
+    const u = String(url);
+    if (u.includes('/audio-url')) return new Response(JSON.stringify({ data: { url: 'https://s3.test/a.mp3' } }), { status: 200 });
+    if (u.includes('s3.test')) return new Response(big, { status: 200, headers: { 'content-type': 'audio/mpeg', 'content-length': String(big.length) } });
+    return new Response(JSON.stringify({ data: [{ id: 'p1', title: 'Long day', duration: 10800, recording_at: new Date().toISOString() }], pagination: { has_more: false } }), { status: 200 });
+  };
+  const put = env.AUDIO.put;
+  let streamed = false;
+  env.AUDIO.put = async (k, v) => { streamed = !(v instanceof ArrayBuffer || ArrayBuffer.isView(v)); await put(k, v instanceof ReadableStream ? new Uint8Array(await new Response(v).arrayBuffer()) : v); };
+  const res = await withFetch(() => call('/api/pocket/import', { method: 'POST', body: '{}' }, env), impl);
+  const out = await res.json();
+  assert.equal(out.skipped.length, 0, JSON.stringify(out));
+  assert.equal(out.imported.length, 1);
+  assert.ok(streamed, 'handed R2 a stream, not a buffer');
+});

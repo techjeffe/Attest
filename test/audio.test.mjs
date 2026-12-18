@@ -150,3 +150,27 @@ test('mp3: the real Pocket format (MPEG-2, 16 kHz, mono, 32 kbps, 144-byte frame
   assert.ok(Math.abs(c.durationMs - 10000) <= 36);
   assert.equal(probeAudio(c.data).durationMs, c.durationMs);
 });
+
+test('mp3Slices: reads a big MP3 in ranges, cuts on frame boundaries, loses and repeats nothing', async () => {
+  const { mp3Slices } = await import('../src/audio/mp3.js');
+  const frames = 2000;
+  const f = new Uint8Array(frames * 144);
+  for (let i = 0; i < frames; i++) { f.set([0xFF, 0xF3, 0x48, 0xC4], i * 144); f[i * 144 + 20] = i & 255; f[i * 144 + 21] = i >> 8; }
+  const reads = [];
+  const read = async (o, n) => { reads.push(n); return f.slice(o, o + n); };
+  const out = [];
+  for await (const s of mp3Slices(read, f.length, 50_000, Infinity)) out.push(s);
+  assert.ok(out.length >= 5, 'cut into several slices');
+  assert.ok(reads.every((n) => n <= 50_000 + 4096), 'never reads the whole file at once');
+  assert.ok(out.every((s) => s.data.length <= 50_000 && s.data.length % 144 === 0), 'whole frames, within the target');
+  assert.equal(out.reduce((n, s) => n + s.data.length, 0), f.length, 'every byte lands in exactly one slice');
+  assert.equal(out[0].startMs, 0);
+  assert.equal(out[1].startMs, out[0].durationMs);
+  assert.equal(out.reduce((n, s) => n + s.durationMs, 0), 72000);
+  // a time cap splits sooner than the byte cap does
+  const timed = [];
+  for await (const s of mp3Slices(read, f.length, 10_000_000, 20_000)) timed.push(s);
+  assert.equal(timed.length, 4);
+  assert.equal(timed.reduce((n, s) => n + s.data.length, 0), f.length);
+  await assert.rejects(async () => { for await (const _ of mp3Slices(async () => new Uint8Array(1000), 1000, 500, Infinity)); }, /not readable/);
+});

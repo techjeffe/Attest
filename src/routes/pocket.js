@@ -5,7 +5,8 @@
 // into R2 so Attest's own diarize -> summarize pipeline runs on it (the client then calls
 // the normal /process route for each imported row).
 
-import { maxUpload } from '../config.js';
+import { maxUpload, MAX_IMPORT_BYTES } from '../config.js';
+import { withLength } from '../stream.js';
 import { json, fail, uid } from '../http.js';
 import { consolidate } from './reshape.js';
 
@@ -59,12 +60,19 @@ async function fetchAudio(env, rec) {
   const a = await fetch(url);
   if (!a.ok) return { skip: `audio download ${a.status}` };
   const cap = maxUpload(env);
-  if (Number(a.headers.get('content-length')) > cap)
-    return { skip: `audio over ${cap / 1048576}MB (upload limit)` };
+  const type = (a.headers.get('content-type') || '').split(';')[0].trim();
+  const outType = type.startsWith('audio/') ? type : 'audio/mpeg';
+  const len = Number(a.headers.get('content-length'));
+  if (len > cap) {
+    // Too big to hold in memory (a recording of hours): stream it into R2 untouched. Processing cuts
+    // it into pieces a transcriber accepts. Needs a known length, and a sane ceiling.
+    if (len > MAX_IMPORT_BYTES) return { skip: `audio over ${MAX_IMPORT_BYTES / 1048576}MB` };
+    if (!a.body) return { skip: 'audio download had no body' };
+    return { stream: withLength(a.body, len), type: outType };
+  }
   const buf = await a.arrayBuffer();
   if (buf.byteLength > cap) return { skip: `audio over ${cap / 1048576}MB (upload limit)` };
-  const type = (a.headers.get('content-type') || '').split(';')[0].trim();
-  return { buf, type: type.startsWith('audio/') ? type : 'audio/mpeg' };
+  return { buf, type: outType };
 }
 
 export async function importPocket(request, env, owner) {
@@ -91,7 +99,7 @@ export async function importNew(env, owner, daysIn = DEFAULT_DAYS, batch = BATCH
 
     const id = uid();
     const key = `rec/${id}`;
-    await env.AUDIO.put(key, got.buf, { httpMetadata: { contentType: got.type } });
+    await env.AUDIO.put(key, got.buf ?? got.stream, { httpMetadata: { contentType: got.type } });
     const created = Date.parse(rec.recording_at || rec.created_at) || Date.now();
     const res = await env.DB.prepare(
       `INSERT OR IGNORE INTO recordings (id, owner, title, created_at, duration_ms, r2_key,

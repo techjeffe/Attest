@@ -1,9 +1,9 @@
 // Recording lifecycle: upload -> transcribe -> summarize -> read/delete.
 
 import { llmFetch, sttFetch, sttUrl, sttHeaders, withRateLimitRetry } from '../llm.js';
-import { sttDiarizes, openRouterSegments, localSegments, usesOpenRouterStt } from '../stt.js';
+import { sttDiarizes, openRouterSegments, localSegments, usesOpenRouterStt, letter } from '../stt.js';
 import { jsonAudioBody, base64Length, withLength } from '../stream.js';
-import { MAX_UPLOAD, MIN_SEGMENTS_FOR_TURNS, contextChars, localDiarize, maxUpload, modelById, transcriberById, previewTranscriber, defaultModel, effectiveTranscriber } from '../config.js';
+import { MAX_UPLOAD, SLICE_BYTES, SLICE_MS, MIN_SEGMENTS_FOR_TURNS, contextChars, localDiarize, maxUpload, modelById, transcriberById, previewTranscriber, defaultModel, effectiveTranscriber } from '../config.js';
 import { tzOffset, json, fail, uid, ownerOf } from '../http.js';
 import { readRow, resolveTemplate } from '../db.js';
 import { diarizeToText, parseJsonLoose, safeParse, STALE_PROCESSING_MS } from '../text.js';
@@ -17,7 +17,7 @@ import { normalizeFacts } from '../memory.js';
 import { saveFacts, loadFacts } from './memory.js';
 import { AREAS, DEFAULT_AREA, normalizeArea, areaForTemplate, initialArea } from '../areas.js';
 import { reshapeAfterTranscript, consolidate } from './reshape.js';
-import { MAX_AUDIO_BYTES } from '../audio/index.js';
+import { MAX_AUDIO_BYTES, mp3Slices, isMp3 } from '../audio/index.js';
 import { indexRecording, deleteRecordingVectors } from '../vectors.js';
 
 /* --- #7 live transcription --- */
@@ -268,6 +268,65 @@ async function transcribeBig(env, rec) {
   return { tj: await r.json(), sent: [], diarized: false };
 }
 
+// A recording too long for one transcription (over the upload cap, or hours long on a model with a
+// duration limit) and held as MP3, which can be cut on frame boundaries without decoding. Read it from
+// R2 one slice at a time, transcribe each, and stitch the results onto one timeline. Returns null when
+// this recording is not one of those, so the caller carries on as before.
+const LONG_MS = 100 * 60000; // MAI-Transcribe takes 2 hours a file; stay well inside it
+export async function wantsSlices(env, rec, obj) {
+  if (!obj?.size) return false;
+  if (!(obj.size > maxUpload(env) || (usesOpenRouterStt(env) && Number(rec.duration_ms) > LONG_MS))) return false;
+  try {
+    const head = await env.AUDIO.get(rec.r2_key, { range: { offset: 0, length: 16 } });
+    return Boolean(head) && isMp3(new Uint8Array(await head.arrayBuffer()));
+  } catch { return false; }
+}
+
+async function transcribeSliced(env, rec, owner, refs) {
+  const size = (await env.AUDIO.head(rec.r2_key))?.size;
+  if (!size) throw new Error('audio object missing from R2');
+  const read = async (offset, length) => {
+    const o = await env.AUDIO.get(rec.r2_key, { range: { offset, length } });
+    if (!o) throw new Error('audio object missing from R2');
+    return new Uint8Array(await o.arrayBuffer());
+  };
+  const part = { ...rec, content_type: 'audio/mpeg' };
+  const refNames = new Set(refs.map((r) => r.name));
+  const segments = [];
+  const texts = [];
+  const sent = [];
+  const used = new Set(); // speaker labels taken so far, across slices
+  let usage = { input_tokens: 0, output_tokens: 0 }, allDiarized = true, pending = false, n = 0;
+  for await (const sl of mp3Slices(read, size, SLICE_BYTES, SLICE_MS)) {
+    const r = await transcribe(env, part, sl.data, refs);
+    n++;
+    texts.push((r.tj.text || '').trim());
+    usage = { input_tokens: usage.input_tokens + (r.tj.usage?.input_tokens || 0), output_tokens: usage.output_tokens + (r.tj.usage?.output_tokens || 0) };
+    for (const x of r.sent || []) if (!sent.some((y) => y.name === x.name)) sent.push(x);
+    pending = pending || Boolean(r.pendingTurns);
+    if (!r.diarized) { allDiarized = false; continue; }
+    // The diarizer's A/B labels start over in each slice and need not be the same people. Give every
+    // slice's anonymous speakers labels of their own rather than silently merging different voices;
+    // a voiceprint-matched name is the same person in every slice, so it keeps its label.
+    const map = new Map();
+    const relabel = (l) => {
+      if (refNames.has(l)) return l;
+      if (n === 1) { used.add(l); return l; }
+      if (!map.has(l)) { let i = 0; while (used.has(letter(i))) i++; map.set(l, letter(i)); used.add(letter(i)); }
+      return map.get(l);
+    };
+    for (const s of r.tj.segments || []) {
+      const off = sl.startMs / 1000;
+      segments.push({ ...s, speaker: relabel(s.speaker || 'A'), start: Number.isFinite(s.start) ? s.start + off : s.start, end: Number.isFinite(s.end) ? s.end + off : s.end });
+    }
+    // Keep the row alive: a long recording can outlast the stale-processing window.
+    await env.DB.prepare('UPDATE recordings SET status_at = ? WHERE id = ? AND owner = ?').bind(Date.now(), rec.id, owner).run();
+  }
+  if (!n) throw new Error('could not read this audio to cut it into pieces');
+  const diarized = allDiarized && segments.length > 0;
+  return { tj: { text: texts.filter(Boolean).join('\n\n'), segments: diarized ? segments : undefined, usage }, sent, diarized, pendingTurns: pending };
+}
+
 async function transcribe(env, rec, buf, refs) {
   rec = { ...rec, transcriber: effectiveTranscriber(env, rec.transcriber) };
   if (buf === null) return transcribeBig(env, rec);
@@ -422,12 +481,16 @@ export async function process(env, id, owner, { stopAfter, force } = {}) {
       if (!rec.r2_key) throw new Error('no audio or transcript to work from');
       const obj = await env.AUDIO.get(rec.r2_key);
       if (!obj) throw new Error('audio object missing from R2');
+      const sliced = await wantsSlices(env, rec, obj);
       // Over the multipart cap on OpenRouter: leave the audio in R2 and stream it.
-      const buf = usesOpenRouterStt(env) && obj.size > MAX_UPLOAD ? null : await obj.arrayBuffer();
+      const buf = sliced || (usesOpenRouterStt(env) && obj.size > MAX_UPLOAD) ? null : await obj.arrayBuffer();
       audioBuf = buf;
+      if (!sliced && obj.size > maxUpload(env) && !usesOpenRouterStt(env)) throw new Error(`this audio is over ${maxUpload(env) / 1048576}MB and is not an MP3, so Attest cannot cut it into pieces; split it first`);
       const openaiDiarize = effectiveTranscriber(env, rec.transcriber) === 'gpt-4o-transcribe-diarize';
       const refs = openaiDiarize ? await selectVoiceprints(env, owner, 4) : [];
-      const { tj, sent, diarized, pendingTurns } = await transcribe(env, rec, buf, refs);
+      const { tj, sent, diarized, pendingTurns } = sliced
+        ? await transcribeSliced(env, rec, owner, refs)
+        : await transcribe(env, rec, buf, refs);
       segments = tj.segments || [];
       if (guardOn(env)) {
         tj.text = cleanText(tj.text, env.STT_LANGUAGE);

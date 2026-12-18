@@ -10,7 +10,7 @@ import { DIARIZING_STT } from './config.js';
 export const usesOpenRouterStt = (env) => (env.STT_BASE_URL || '').includes('openrouter.ai');
 export const sttDiarizes = (env, modelId) => usesOpenRouterStt(env) && DIARIZING_STT.has(modelId);
 
-const letter = (n) => (n < 26 ? String.fromCharCode(65 + n) : `S${n + 1}`);
+export const letter = (n) => (n < 26 ? String.fromCharCode(65 + n) : `S${n + 1}`);
 
 // verbose_json -> turns, or [] when the response carries no usable speaker data.
 export function openRouterSegments(tj) {
