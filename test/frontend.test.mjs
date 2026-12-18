@@ -807,8 +807,8 @@ test('the bottom tab bar wires Home, Ask, Record, Recordings and Settings, and s
   tap('recordings');
   assert.equal(document.body.dataset.tab, 'recordings');
   tap('record');
-  assert.equal(recClicks, 1, 'the centre button starts recording');
-  assert.equal(document.body.dataset.tab, 'record', 'and shows its own pane, with the big button, timer and live text');
+  assert.equal(recClicks, 0, 'the centre tab only opens the pane: it must not start the mic, or Import from Pocket is unreachable');
+  assert.equal(document.body.dataset.tab, 'record', 'it shows its own pane, with the big button, imports, timer and live text');
   tap('settings');
   assert.equal(settingsClicks, 1, 'Settings opens the existing dialog');
   tap('ask');
