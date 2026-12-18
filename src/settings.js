@@ -63,7 +63,11 @@ export function describe(env) {
 
 export const getSettings = (env) => json(describe(env));
 
-const notOwner = (env, owner) => env.OWNER_EMAIL && owner.toLowerCase() !== String(env.OWNER_EMAIL).toLowerCase();
+// Settings hold API keys, so only the owner may change them. With no OWNER_EMAIL set, a deploy behind Access has no
+// way to tell who the owner is, so changes are refused until it is set; a local run (no Access) is its own owner.
+const notOwner = (env, owner) => env.OWNER_EMAIL
+  ? owner.toLowerCase() !== String(env.OWNER_EMAIL).toLowerCase()
+  : env.REQUIRE_ACCESS === 'true';
 
 // The Pocket key and the voice-recognition switch, from a request body. `pocket_api_key` sets
 // it (a non-empty string) and `pocket_clear: true` removes it. Returns {kv} or {error}.
@@ -104,7 +108,7 @@ async function writeSettings(env, kv) {
 // the provider and model form. Used when running locally, where the models live in .dev.vars
 // and the form is not offered, but the Pocket key still has to go somewhere.
 export async function saveExtras(request, env, owner) {
-  if (notOwner(env, owner)) return fail('only the owner can change settings', 403);
+  if (notOwner(env, owner)) return fail(env.OWNER_EMAIL ? 'only the owner can change settings' : 'set the OWNER_EMAIL secret before changing settings from the app', 403);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') return fail('bad request');
   const { kv, error } = extrasFrom(body);
@@ -115,7 +119,7 @@ export async function saveExtras(request, env, owner) {
 }
 
 export async function saveSettings(request, env, owner) {
-  if (notOwner(env, owner)) return fail('only the owner can change settings', 403);
+  if (notOwner(env, owner)) return fail(env.OWNER_EMAIL ? 'only the owner can change settings' : 'set the OWNER_EMAIL secret before changing settings from the app', 403);
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== 'object') return fail('bad request');
 

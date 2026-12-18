@@ -43,7 +43,8 @@ import { runScheduled } from './cron.js';
 import { importPocket } from './routes/pocket.js';
 import { importOmi } from './routes/omi.js';
 import { sourceStates } from './sources.js';
-import { verifyServiceToken, serviceTokenMayCall } from './access.js';
+import { verifyServiceToken, verifyAccessJwt, accessConfigured, serviceTokenMayCall, crossSiteWrite } from './access.js';
+import { rateLimit } from './ratelimit.js';
 import { exportAll } from './routes/export.js';
 import { listTemplates, createTemplate, deleteTemplate } from './routes/templates.js';
 
@@ -71,6 +72,13 @@ export default {
       // without it is refused instead of silently becoming the shared `local` owner.
       // A device app (the pendant) comes in with an Access service token instead of a login: a verified
       // token acts as the owner, and only on the few routes a device needs.
+      // A signed-in person: when the Access team and audience are configured, the email header must be backed by
+      // a JWT Access signed for that same person, so the header alone is never enough.
+      if (request.headers.get('cf-access-authenticated-user-email') && accessConfigured(env)) {
+        const who = await verifyAccessJwt(request, env);
+        const claimed = request.headers.get('cf-access-authenticated-user-email').toLowerCase();
+        if (!who?.email || String(who.email).toLowerCase() !== claimed) return fail('unauthorized', 401);
+      }
       if (!request.headers.get('cf-access-authenticated-user-email') && env.OWNER_EMAIL) {
         const svc = await verifyServiceToken(request, env);
         if (svc) {
@@ -82,8 +90,7 @@ export default {
       if (env.REQUIRE_ACCESS === 'true' && !request.headers.get('cf-access-authenticated-user-email'))
         return fail('unauthorized', 401);
       // CSRF: a cross-site page must not be able to drive writes with the owner's cookies.
-      if (m !== 'GET' && m !== 'HEAD' && request.headers.get('sec-fetch-site') === 'cross-site')
-        return fail('cross-site request refused', 403);
+      if (m !== 'GET' && m !== 'HEAD' && crossSiteWrite(request)) return fail('cross-site request refused', 403);
 
       if (pathname === '/api/meta' && m === 'GET')
         return json({
@@ -103,14 +110,17 @@ export default {
       if (pathname === '/api/settings/extras' && m === 'PUT') return saveExtras(request, env, owner);
 
       if (pathname === '/api/recordings' && m === 'GET') {
-        const ac = areaClause(new URL(request.url).searchParams.get('area'));
-        const rows = (await env.DB.prepare(
+        const sp = new URL(request.url).searchParams;
+        const ac = areaClause(sp.get('area'));
+        const limit = Math.min(Math.max(Math.floor(Number(sp.get('limit'))) || 200, 1), 2000);
+        const fetched = (await env.DB.prepare(
           `SELECT id, title, created_at, duration_ms, status, error, template, status_at, speakers, area, area_source, lineage
-             FROM recordings WHERE owner = ?${VISIBLE}${ac.sql} ORDER BY created_at DESC LIMIT 200`
-        ).bind(owner, ...ac.binds).all()).results;
+             FROM recordings WHERE owner = ?${VISIBLE}${ac.sql} ORDER BY created_at DESC LIMIT ?`
+        ).bind(owner, ...ac.binds, limit + 1).all()).results;
+        const rows = fetched.slice(0, limit);
         // A live recording that never finalized would otherwise show as 'recording'
         // forever; report it as abandoned instead of leaving a stuck row.
-        return json({ recordings: rows.map(({ speakers, ...r }) => ({
+        return json({ has_more: fetched.length > limit, recordings: rows.map(({ speakers, ...r }) => ({
           ...r, ...effectiveStatus(r),
           // names only, for the sidebar's avatar cluster; the full speaker rows stay on the recording
           people: [...new Set((safeParse(speakers) || []).map((x) => x?.name).filter(Boolean))],
@@ -126,6 +136,13 @@ export default {
       // below so a recording id can never collide with the literal segment "live".
       if (pathname === '/api/recordings/live' && m === 'POST') return liveStart(request, env, owner);
       /* --- /#7 live transcription --- */
+
+      // LLM-backed routes cost money per call; cap them per owner (RATE_LIMIT_PER_HOUR, default 120, 'off' disables).
+      if (m === 'POST' && (pathname === '/api/ask' || pathname === '/api/insight' || pathname === '/api/today/brief'
+        || (chatRest && chatRest.endsWith('/messages')))) {
+        const limited = await rateLimit(env, owner, 'llm');
+        if (limited) return limited;
+      }
 
       if (pathname === '/api/today' && m === 'GET') return today(request, env, owner);
       if (pathname === '/api/today/brief' && m === 'POST') return brief(request, env, owner);
@@ -273,7 +290,11 @@ export default {
 
       return fail('not found', 404);
     } catch (e) {
-      return fail(String(e?.message || e), e?.status || 500);
+      // A deliberate error carries its own status and a message written for the person. Anything else is a bug
+      // or a provider fault: log it, and do not hand its internals to the browser.
+      if (e?.status) return fail(String(e.message || e), e.status);
+      console.error('unhandled error:', e?.stack || e);
+      return fail('something went wrong on the server; try again, and check the Worker logs if it keeps happening', 500);
     }
   },
 };

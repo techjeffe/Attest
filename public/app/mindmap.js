@@ -5,6 +5,7 @@
 
 import { $, esc } from './dom.js';
 import { icon } from './icons.js';
+import { notify } from './toast.js';
 
 const ORIENT = [['topic', 'Topic'], ['driver', 'Driver'], ['people', 'People']];
 const instances = new Map();
@@ -35,8 +36,7 @@ async function draw(panel, text) {
   if (!text || panel.dataset.drawn) return;
   panel.dataset.drawn = '1';
   try {
-    const loader = window.markmap?.autoLoader;
-    await loader?.ready;
+    if (!window.markmap?.Transformer || !window.markmap?.Markmap) throw new Error('the mind map library did not load');
     const { Transformer, Markmap, deriveOptions } = window.markmap;
     const { root, frontmatter } = new Transformer().transform(String(text).replace(/</g, '&lt;'));
     panel.innerHTML = '';
@@ -50,6 +50,9 @@ async function draw(panel, text) {
   } catch (e) {
     console.warn('mind map:', e);
     panel.dataset.drawn = '';
+    // A blank panel looks broken: say what happened and let the person try again.
+    panel.innerHTML = '<div class="empty" style="padding:24px;text-align:center">Mind map unavailable. <button type="button" class="small" data-mm-retry>Try again</button></div>';
+    panel.querySelector('[data-mm-retry]').onclick = () => draw(panel, text);
   }
 }
 
@@ -122,9 +125,9 @@ export function wireMindmaps(mindmaps, title = 'mind-map') {
         cv.width = s.width * 2; cv.height = s.height * 2;
         const ctx = cv.getContext('2d'); ctx.scale(2, 2); ctx.drawImage(img, 0, 0);
         cv.toBlob((b) => b && download(fname('png'), b), 'image/png');
-      } catch { alert('This browser would not render the map to PNG. Use the SVG download instead.'); }
+      } catch { notify('This browser would not render the map to PNG. Use the SVG download instead.'); }
     };
-    img.onerror = () => alert('Could not render the map to PNG. Use the SVG download instead.');
+    img.onerror = () => notify('Could not render the map to PNG. Use the SVG download instead.');
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.xml);
   };
 }

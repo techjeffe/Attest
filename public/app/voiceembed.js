@@ -8,6 +8,8 @@
 
 export const EMBED_MODEL = 'redimnet2-b6@e911e3f';
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+// SRI for ort.wasm.min.js at exactly this version: a changed or tampered file is refused by the browser.
+const ORT_SRI = 'sha384-tNxIwEqSlcdvKtUte98AsccPbDKM958LBXB/+3BLS42TTihXHKTWgdqPqXI/lot8';
 const MODEL_URL = 'https://huggingface.co/soniqo/ReDimNet2-B6-ONNX-FP32/resolve/e911e3f063899805f3d94ee5d1db53fff8e9f3e8/ReDimNet2B6.onnx';
 const MODEL_SHA256 = 'd960e9f713eaba712f44498e82221b6fc12fcd7eaacd367c9eac45d3a6ce59ec';
 const CACHE_NAME = 'attest-voice-model-v1';
@@ -93,10 +95,10 @@ export function meanNormalize(embs) {
 
 let sessionPromise = null;
 
-function loadScript(src) {
+function loadScript(src, integrity) {
   return new Promise((resolve, reject) => {
     const el = document.createElement('script');
-    el.src = src; el.onload = resolve; el.onerror = () => reject(new Error('could not load the voice runtime (onnxruntime-web)'));
+    el.src = src; if (integrity) { el.integrity = integrity; el.crossOrigin = 'anonymous'; } el.onload = resolve; el.onerror = () => reject(new Error('could not load the voice runtime (onnxruntime-web)'));
     document.head.appendChild(el);
   });
 }
@@ -127,7 +129,7 @@ async function modelBytes(onStatus) {
 export function loadModel(onStatus) {
   if (!sessionPromise) {
     sessionPromise = (async () => {
-      if (!window.ort) await loadScript(`${ORT_BASE}ort.wasm.min.js`);
+      if (!window.ort) await loadScript(`${ORT_BASE}ort.wasm.min.js`, ORT_SRI);
       const ort = window.ort;
       ort.env.wasm.wasmPaths = ORT_BASE;
       ort.env.wasm.numThreads = 1; // no SharedArrayBuffer: the app sends no COOP/COEP headers

@@ -5,6 +5,7 @@
 
 import { isWav, parseWav, cutWav, joinWav } from './wav.js';
 import { isMp3, parseMp3, cutMp3, joinMp3 } from './mp3.js';
+export { mp3Slices, indexMp3, cutMp3Range, isMp3 } from './mp3.js';
 import { isWebm, parseWebm, cutWebm, joinWebm } from './webm.js';
 
 export const MAX_AUDIO_BYTES = 64 * 1024 * 1024;

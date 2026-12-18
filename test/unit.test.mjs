@@ -925,3 +925,10 @@ test('tzOffset accepts only plausible minute offsets', async () => {
   assert.equal(tzOffset('0'), 0);
   for (const bad of [null, undefined, '', 'abc', '1.5', '9999', '-841']) assert.equal(tzOffset(bad), null);
 });
+
+test('matchVoices does not name someone who merely sounds a bit like an enrolled person (0.54 was a real false match)', () => {
+  const enrolled = P('c', 'Dana', vec(0));
+  const at = (cos) => { const v = new Array(192).fill(0); v[0] = cos; v[1] = Math.sqrt(1 - cos * cos); return v; };
+  assert.deepEqual(matchVoices([L('I', at(0.54))], [enrolled]).assignments, [], 'a stranger at 0.54 stays unnamed');
+  assert.equal(matchVoices([L('B', at(0.78))], [enrolled]).assignments[0]?.name, 'Dana', 'a real match at 0.78 still lands');
+});

@@ -42,7 +42,7 @@ On a smaller Mac, a smaller chat model works, but summaries and structured outpu
 |---|---|---|
 | Where it runs | Cloudflare Worker, D1 and R2 in your account | `npm run local` on your Mac; data in `.wrangler/state` on disk, only while it runs |
 | Cost per recorded hour | about $0.10 | $0 in API fees (your hardware and power) |
-| Where your audio and text go | OpenRouter and the transcription provider | nowhere. (The page still loads two scripts from jsDelivr, and the voice model comes from Hugging Face once.) |
+| Where your audio and text go | OpenRouter and the transcription provider | nowhere. (Voice recognition loads one pinned script from jsDelivr, and the voice model comes from Hugging Face once. Everything else is served by the app itself.) |
 | Reach it from your phone or another computer | yes, behind Cloudflare Access | no, `localhost` only |
 | Background work (Pocket and Omi sync, memory catch-up) | yes, a free 15-minute cron | not by itself: use **Build memory from past recordings** and **Import from Pocket**, or [run the job by hand](#other-things-to-know) |
 | Transcription | `mai-transcribe-2`, nothing to run | your local Whisper model |

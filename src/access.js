@@ -27,6 +27,28 @@ async function signingKeys(team, force = false) {
 // The verified payload of a service-token JWT, or null for anything else (missing, forged, expired,
 // wrong audience, or a signed-in person rather than a token).
 export async function verifyServiceToken(request, env) {
+  const c = await verifyAccessJwt(request, env);
+  return c && c.common_name && !c.email ? c : null; // a service token: it names a client, not a person
+}
+
+export const accessConfigured = (env) => Boolean(String(env.ACCESS_TEAM_DOMAIN || '').trim() && String(env.ACCESS_AUD || '').trim());
+
+// A write must come from this app's own pages. Browsers label every request with Sec-Fetch-Site and (on writes)
+// Origin; anything from another site, or even a sibling subdomain, is refused. A request with neither header
+// (a native app, curl) is not a browser acting on someone's behalf, so it passes.
+export function crossSiteWrite(request) {
+  const site = request.headers.get('sec-fetch-site');
+  if (site === 'cross-site' || site === 'same-site') return true;
+  const origin = request.headers.get('origin');
+  if (origin && origin !== 'null') {
+    try { if (new URL(origin).host !== new URL(request.url).host) return true; } catch { return true; }
+  } else if (origin === 'null') return true;
+  return false;
+}
+
+// The verified claims of the Access JWT on the request (a person or a service token), or null for anything
+// missing, forged, expired or issued for another application.
+export async function verifyAccessJwt(request, env) {
   const team = String(env.ACCESS_TEAM_DOMAIN || '').trim();
   const aud = String(env.ACCESS_AUD || '').trim();
   const jwt = request.headers.get('cf-access-jwt-assertion');
@@ -47,7 +69,7 @@ export async function verifyServiceToken(request, env) {
     if (!(c.exp > now) || (c.nbf && c.nbf > now + 60)) return null;
     if (![].concat(c.aud || []).includes(aud)) return null;
     if (c.iss && c.iss !== `https://${team}`) return null;
-    return c.common_name && !c.email ? c : null; // a service token: it names a client, not a person
+    return c;
   } catch {
     return null;
   }

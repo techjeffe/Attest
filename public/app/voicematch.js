@@ -37,9 +37,11 @@ export function eligible(r, { manual = false } = {}) {
   return true;
 }
 
-// A recording that would be matched, except that it is too long to do unasked.
+// Whether to offer the "Recognise voices" button: any finished recording with audio and a speaker nobody has
+// confirmed. That includes one already matched (to run it again after enrolling someone new, or after a
+// reset) and one too long to match unasked.
 export function needsManual(r) {
-  return Boolean(!r?.voice_match && r?.status === 'ready' && r.duration_ms > AUTO_MAX_MS && eligible(r, { manual: true }));
+  return Boolean(r?.status === 'ready' && eligible(r, { manual: true }));
 }
 
 // Make sure every enrolled clip has an embedding for the current model (clips enrolled before

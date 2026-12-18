@@ -24,10 +24,11 @@ export function wireTabbar() {
     ask: () => { setTab('ask'); showAsk(); },
     recordings: () => setTab('recordings'),
     settings: () => $('settings').click(),
-    // Recording happens from the Recordings pane (the timer and live transcript live there).
-    record: () => { setTab('record'); $('rec').click(); },
+    // The Record pane holds the Record button, Upload and the device imports (Pocket, Omi). Opening it must not
+    // start the mic, or the imports are unreachable: recording starts from the big button inside.
+    record: () => setTab('record'),
   };
-  b.onclick = (e) => { const t = e.target.closest('button[data-tab]'); if (t) { if (t.dataset.tab !== 'record') haptic('selection'); go[t.dataset.tab]?.(); } };
+  b.onclick = (e) => { const t = e.target.closest('button[data-tab]'); if (t) { haptic('selection'); go[t.dataset.tab]?.(); } };
   // Opening a recording from the list shows it full-screen.
   $('list').addEventListener('click', (e) => { if (e.target.closest('.card')) setTab('detail'); }, true);
   // A recording that just finished (or an upload) opens full-screen, whichever pane started it.

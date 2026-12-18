@@ -20,6 +20,7 @@ import { eligible, matchRecording, needsManual } from './voicematch.js';
 import { diarizeEligible, detectAndMatch, needsTurns } from './diarize.js';
 import { planEstimate, etaText, loadRates, reportTiming } from './eta.js';
 import { needsMp3ForMai, maiSupportedType, convertToMp3 } from './mp3enc.js';
+import { notify } from './toast.js';
 
 let activeProcess = 0;
 let pollTimer = null;
@@ -297,6 +298,12 @@ export function render(r) {
     ${r.error ? `<div class="banner" style="margin-top:12px">${esc(r.error)}</div>` : ''}
     ${r.recoverable ? '<div class="row" style="margin-top:8px"><button class="primary" id="recover">Recover audio</button></div>'
       : (r.status === 'error' || r.status === 'processing' || r.status === 'transcribed') ? '<div class="row" style="margin-top:8px"><button class="primary" id="retry">Retry</button></div>' : ''}
+    <div class="row" style="margin-top:8px;gap:6px"><span class="muted" id="vm-status"></span>${r.voice_changed
+      ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
+      ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
+      ? '<button id="vm-run" class="small" title="' + (r.voice_match ? 'Matches the voices again, for example after you enrolled someone new. Names you confirmed are never touched; earlier voice suggestions on this recording are replaced. ' : 'Matches the voices in this recording to the people you enrolled. ') + 'Runs in the background, about 30 seconds; your audio stays in this browser.">' + (r.voice_match ? 'Re-run voice recognition' : 'Recognise voices') + '</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
+      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
+      ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${r.status === 'recording' || r.has_audio === false ? '' : playerHtml(r)}
     ${r.status !== 'ready' ? `<h3>Status</h3><div class="muted">${esc(r.status)}…</div>` : ''}
     ${r.summary ? `<h3>Summary</h3><div class="card-box">${noteHtml(r.summary)}</div>` : ''}
@@ -305,12 +312,6 @@ export function render(r) {
     ${renderUnanswered(r.unanswered)}
     ${renderSpeakerChips(r.speakers, r.status === 'ready')}
     ${renderTalk(r.talk_stats, getMe())}
-    <div class="row" style="margin-top:6px"><span class="muted" id="vm-status"></span>${r.voice_changed
-      ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
-      ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
-      ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">Recognise voices</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
-      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
-      ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${transcriptCard(r)}
     <h3>Ask Attest</h3>
     <div class="card-box">
@@ -340,7 +341,7 @@ export function render(r) {
         });
         box.closest('.task').classList.toggle('done', box.checked);
         import('./today.js').then((m) => m.loadBadge());
-      } catch (e) { box.checked = !box.checked; alert(e.message); }
+      } catch (e) { box.checked = !box.checked; notify(e.message); }
     };
   });
   // "Recognise voices" / "Detect speakers": a long job with progress, and a Cancel in place of the button.
@@ -358,7 +359,7 @@ export function render(r) {
       else { btn.textContent = label; btn.onclick = null; if ($('vm-status') && !$('vm-status').textContent) note('Nothing to change.'); }
     };
   };
-  runButton('vm-run', 'Recognise voices', (o) => matchRecording(r, o.onStatus, o));
+  runButton('vm-run', r.voice_match ? 'Re-run voice recognition' : 'Recognise voices', (o) => matchRecording(r, o.onStatus, o));
   runButton('dz-run', needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers', (o) => detectAndMatch(r, o));
   if ($('split-run')) $('split-run').onclick = async () => {
     $('split-run').disabled = true;
@@ -410,7 +411,7 @@ export function render(r) {
       r.area = out.area; r.area_source = out.area_source;
       await refresh();
       render(r);
-    } catch (err) { alert(err.message); }
+    } catch (err) { notify(err.message); }
   };
   const undo = $('undo-shape');
   if (undo) undo.onclick = async () => {
@@ -420,7 +421,7 @@ export function render(r) {
       state.current = out.restored[0];
       await refresh();
       render(await api('/recordings/' + out.restored[0]));
-    } catch (e) { alert(e.message); }
+    } catch (e) { notify(e.message); }
   };
   const reshape = $('reshape');
   if (reshape) reshape.onclick = async () => {
@@ -432,7 +433,7 @@ export function render(r) {
       state.current = out.id;
       await refresh();
       render(out);
-    } catch (e) { alert(e.message); reshape.disabled = false; reshape.textContent = 'Split by silence'; }
+    } catch (e) { notify(e.message); reshape.disabled = false; reshape.textContent = 'Split by silence'; }
   };
   const joinPrev = $('join-prev');
   if (joinPrev) joinPrev.onclick = async () => {
@@ -444,7 +445,7 @@ export function render(r) {
       state.current = out.id;
       await refresh();
       open(out.id);
-    } catch (e) { alert(e.message); }
+    } catch (e) { notify(e.message); }
   };
   $('del').onclick = async () => {
     deleteWithUndo({

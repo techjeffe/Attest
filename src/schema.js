@@ -97,6 +97,8 @@ export const MIGRATIONS = [
   // Where the recorder was: minutes east of UTC when it was captured, so "tomorrow" in a recording
   // resolves against the speaker's calendar day, not the Worker's. Null = unknown (treated as UTC).
   { id: 13, sql: ['ALTER TABLE recordings ADD COLUMN tz_offset INTEGER'] },
+  // Per-owner call counts for the routes that spend money on a model (src/ratelimit.js), one row per window.
+  { id: 14, sql: ['CREATE TABLE IF NOT EXISTS rate_limits ( owner TEXT NOT NULL, bucket TEXT NOT NULL, window INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (owner, bucket, window) )'] },
 ];
 
 // Applies every migration not yet recorded. `db` is a D1 binding (or anything with the

@@ -16,7 +16,7 @@ export const avatarCluster = (names) => {
 export function recordingCard(r, activeId) {
   const d = new Date(r.created_at);
   const dur = fmtDuration(r.duration_ms);
-  return `<div class="card ${r.id === activeId ? 'active' : ''}" data-id="${r.id}" ${r.error ? `title="${esc(r.error)}"` : ''}>
+  return `<div class="card ${r.id === activeId ? 'active' : ''}" data-id="${r.id}" tabindex="0" role="button" ${r.error ? `title="${esc(r.error)}"` : ''}>
     <div class="t">${esc(r.title)}</div>
     <div class="rmeta">${avatarCluster(r.people)}${dur ? `<span title="Duration">${dur}</span>` : ''}
       <span>${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>${r.area && !getArea() && r.area !== 'work' ? `<span class="pill" title="Area">${areaLabel(r.area)}</span>` : ''}<span class="sp"></span>
@@ -25,17 +25,25 @@ export function recordingCard(r, activeId) {
   </div>`;
 }
 
+// How many recordings the sidebar asks for; "Load more" raises it, so the list survives auto-refreshes.
+let pageSize = 200;
+
 export async function refresh() {
   const onRecording = Boolean(state.current);
   $('home')?.classList.toggle('active', !onRecording && state.screen === 'today');
   $('nav-ask')?.classList.toggle('active', !onRecording && state.screen === 'ask');
-  const { recordings: all } = await api('/recordings' + areaQuery());
+  const q = areaQuery();
+  const { recordings: all, has_more: hasMore } = await api(`/recordings${q}${q ? '&' : '?'}limit=${pageSize}`);
   const recordings = all.filter((r) => !isPendingDelete(r.id));
   state.recordings = recordings; // newest first; the recording page uses it to find its neighbour
   $('count').textContent = recordings.length ? `(${recordings.length})` : '';
   $('list').innerHTML = groupByDate(recordings).map((g) =>
     `<div class="group-title">${g.label}</div>${g.items.map((r) => recordingCard(r, state.current)).join('')}`).join('')
     || '<div class="muted">Nothing yet.</div>';
+  if (hasMore) {
+    $('list').insertAdjacentHTML('beforeend', '<button type="button" class="small" id="load-more" style="margin:10px 0;width:100%">Load older recordings</button>');
+    $('load-more').onclick = () => { pageSize += 200; refresh(); };
+  }
 }
 
 // Rendered into the Ask screen's list when that screen is showing; otherwise a no-op.

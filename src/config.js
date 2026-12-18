@@ -5,6 +5,11 @@ export const MAX_UPLOAD = 24 * 1024 * 1024; // OpenAI transcription cap is 25MB
 // so only Attest's own buffering limits uploads there: the upload handlers hold the file in
 // memory (128MB Worker limit), so stay well under half of it.
 export const MAX_UPLOAD_OPENROUTER = 48 * 1024 * 1024;
+// A device import streams straight into R2 and never sits in memory, so it may be far bigger than an
+// upload. Processing then cuts an MP3 into slices (src/audio/mp3.js) that each fit the transcriber.
+export const MAX_IMPORT_BYTES = 400 * 1024 * 1024;
+export const SLICE_BYTES = 20 * 1024 * 1024;
+export const SLICE_MS = 60 * 60000; // a slice never runs past an hour, whatever the bitrate
 // Local mode (npm run local, with oMLX or similar): no provider cap, only the Worker's memory.
 export const MAX_UPLOAD_LOCAL = 96 * 1024 * 1024;
 export const isLocal = (env) => String(env?.LOCAL_MODE || '').toLowerCase() === 'true';
@@ -142,7 +147,8 @@ export const OPENAI_URL = 'https://api.openai.com/v1';
 // recordings.voice_match so they can be tuned on real data.
 export const VOICE_MODEL = 'redimnet2-b6@e911e3f';
 export const VOICE_DIM = 192;
-// threshold: measured on real recordings, the same person scored 0.59-0.81 against an enrolled
-// clip from a different recording, and a different person at most 0.28. 0.50 sits well clear of
-// the second and tolerates a different mic or room. A match is only ever a suggestion.
-export const VOICE_MATCH = { threshold: 0.50, margin: 0.10, minSpeechMs: 4000 };
+// threshold: the same person scored 0.59-0.81 (and 0.78-0.85 on a long Pocket call) against an enrolled
+// clip from a different recording. A different person scored at most 0.28 at first, but a real call with
+// someone not yet enrolled scored 0.54 against an enrolled stranger, so 0.50 named the wrong person.
+// 0.58 sits just under the lowest true match. A match is only ever a suggestion.
+export const VOICE_MATCH = { threshold: 0.58, margin: 0.10, minSpeechMs: 4000 };
