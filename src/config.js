@@ -147,7 +147,8 @@ export const OPENAI_URL = 'https://api.openai.com/v1';
 // recordings.voice_match so they can be tuned on real data.
 export const VOICE_MODEL = 'redimnet2-b6@e911e3f';
 export const VOICE_DIM = 192;
-// threshold: measured on real recordings, the same person scored 0.59-0.81 against an enrolled
-// clip from a different recording, and a different person at most 0.28. 0.50 sits well clear of
-// the second and tolerates a different mic or room. A match is only ever a suggestion.
-export const VOICE_MATCH = { threshold: 0.50, margin: 0.10, minSpeechMs: 4000 };
+// threshold: the same person scored 0.59-0.81 (and 0.78-0.85 on a long Pocket call) against an enrolled
+// clip from a different recording. A different person scored at most 0.28 at first, but a real call with
+// someone not yet enrolled scored 0.54 against an enrolled stranger, so 0.50 named the wrong person.
+// 0.58 sits just under the lowest true match. A match is only ever a suggestion.
+export const VOICE_MATCH = { threshold: 0.58, margin: 0.10, minSpeechMs: 4000 };

@@ -297,6 +297,12 @@ export function render(r) {
     ${r.error ? `<div class="banner" style="margin-top:12px">${esc(r.error)}</div>` : ''}
     ${r.recoverable ? '<div class="row" style="margin-top:8px"><button class="primary" id="recover">Recover audio</button></div>'
       : (r.status === 'error' || r.status === 'processing' || r.status === 'transcribed') ? '<div class="row" style="margin-top:8px"><button class="primary" id="retry">Retry</button></div>' : ''}
+    <div class="row" style="margin-top:8px;gap:6px"><span class="muted" id="vm-status"></span>${r.voice_changed
+      ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
+      ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
+      ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">Recognise voices</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
+      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
+      ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${r.status === 'recording' || r.has_audio === false ? '' : playerHtml(r)}
     ${r.status !== 'ready' ? `<h3>Status</h3><div class="muted">${esc(r.status)}…</div>` : ''}
     ${r.summary ? `<h3>Summary</h3><div class="card-box">${noteHtml(r.summary)}</div>` : ''}
@@ -305,12 +311,6 @@ export function render(r) {
     ${renderUnanswered(r.unanswered)}
     ${renderSpeakerChips(r.speakers, r.status === 'ready')}
     ${renderTalk(r.talk_stats, getMe())}
-    <div class="row" style="margin-top:6px"><span class="muted" id="vm-status"></span>${r.voice_changed
-      ? '<button id="resum" class="primary">Re-summarize with names</button>' : ''}${r.status === 'ready' && r.speakers?.some((s) => s.name)
-      ? '<button id="reset-names" class="small" title="Sets every speaker back to Unknown, including names you confirmed. The summary is not changed until you re-summarize.">Clear speaker names</button>' : ''}${needsManual(r)
-      ? '<button id="vm-run" class="small" title="Matches the voices in this recording to the people you enrolled. Runs in the background, about 30 seconds; your audio stays in this browser.">Recognise voices</button>' : ''}${diarizeEligible(r, { manual: true }) && !diarizeEligible(r)
-      ? `<button id="dz-run" class="small" title="Works out who is speaking when, from their voices, then recognises people you enrolled. Runs in the background, up to a few minutes on a long recording; your audio stays in this browser.">${needsTurns(r) ? 'Detect speakers' : 'Re-detect speakers'}</button>` : ''}${r.has_audio === false && r.segments?.length >= 4 && r.speakers?.length === 1 && !r.speakers[0]?.confirmed && ['ready', 'transcribed'].includes(r.status)
-      ? '<button id="split-run" class="small" title="Uses the AI model to split a single-speaker transcript into separate speakers based on conversational turns.">Split speakers</button>' : ''}</div>
     ${transcriptCard(r)}
     <h3>Ask Attest</h3>
     <div class="card-box">
