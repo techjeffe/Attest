@@ -31,11 +31,22 @@ export function openMenu(anchor, html, { onClick, label = 'Menu' } = {}) {
   const pos = menuPosition(anchor.getBoundingClientRect(), { w: el.offsetWidth, h: el.offsetHeight }, { w: window.innerWidth, h: window.innerHeight });
   el.style.left = `${pos.left}px`; el.style.top = `${pos.top}px`;
   const off = (e) => { if (!el.contains(e.target)) closeMenu(); };
-  const key = (e) => { if (e.key === 'Escape') closeMenu(); };
+  const items = () => [...el.querySelectorAll('.opt')];
+  items().forEach((o) => o.setAttribute('role', 'menuitem'));
+  const key = (e) => {
+    if (e.key === 'Escape') { closeMenu(); anchor.focus?.(); return; }
+    // Arrow keys, Home and End move through the items, so the menu works without a mouse.
+    const all = items(); if (!all.length) return;
+    const at = all.indexOf(document.activeElement);
+    const to = e.key === 'ArrowDown' ? (at + 1) % all.length : e.key === 'ArrowUp' ? (at <= 0 ? all.length - 1 : at - 1)
+      : e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : -1;
+    if (to >= 0) { e.preventDefault(); all[to].focus(); }
+  };
   // capture phase, so a click that opens another menu closes this one first
   setTimeout(() => { if (open?.el === el) document.addEventListener('click', off, true); }, 0);
   document.addEventListener('keydown', key);
   el.onclick = (e) => onClick?.(e, el);
   open = { el, off, key };
+  items()[0]?.focus({ preventScroll: true }); // a keyboard user lands inside the menu
   return el;
 }

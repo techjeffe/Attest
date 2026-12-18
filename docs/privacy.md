@@ -28,6 +28,6 @@ State-changing requests the browser marks `Sec-Fetch-Site: cross-site` are refus
 | Transcript text | Your chat provider | For summaries, speaker naming, Ask, Today and the facts. |
 | Passage text for semantic search | Workers AI and Vectorize | Inside your Cloudflare account. |
 | Voice matching | **Your browser only** | Audio is decoded and embedded locally. Only 192 numbers per speaker reach your Worker. |
-| Your browser's page loads | jsDelivr, Hugging Face (fonts are your system's; Inter is used if installed, and nothing is fetched for icons) | Scripts for `markmap` and `onnxruntime-web`, and the voice model (pinned and sha256-checked), loaded by your browser. |
+| Your browser's page loads | jsDelivr, Hugging Face (fonts are your system's; Inter is used if installed, and nothing is fetched for icons) | `onnxruntime-web` (exact version, and its script is integrity-checked by the browser) from jsDelivr, and the voice model (pinned and sha256-checked) from Hugging Face, loaded by your browser. Only when you use voice recognition. The mind map libraries (`d3`, `markmap`) are served by your own Worker from `public/vendor/`. |
 
 Nothing else leaves your Worker, and no telemetry is collected.

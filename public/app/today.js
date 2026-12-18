@@ -15,7 +15,7 @@ import { startChat } from './chats.js';
 import { icon } from './icons.js';
 import { noteHtml } from './recordings.js';
 import { haptic } from './haptic.js';
-import { toast } from './toast.js';
+import { toast, notify } from './toast.js';
 import { openMenu, closeMenu } from './menu.js';
 
 let acks = new Set(); // brief items the owner has acknowledged (hidden), keyed by normalized text
@@ -120,13 +120,13 @@ function wireAcks(id) {
     const restore = e.target.closest('.ack-restore');
     if (restore) {
       e.preventDefault();
-      try { await api('/today/ack', { method: 'DELETE' }); } catch (err) { return alert(err.message); }
+      try { await api('/today/ack', { method: 'DELETE' }); } catch (err) { return notify(err.message); }
       acks = new Set(); return showToday();
     }
     const btn = e.target.closest('.ack');
     if (!btn) return;
     const key = btn.dataset.key;
-    try { await post('/today/ack', { key }); } catch (err) { return alert(err.message); }
+    try { await post('/today/ack', { key }); } catch (err) { return notify(err.message); }
     acks.add(key);
     for (const c of ['brief-card', 'weekly-card']) {
       const el = $(c);
@@ -326,9 +326,9 @@ async function dismissTask(row) {
     haptic('light');
     row.remove();
     loadBadge();
-    toast('Dismissed', { action: 'Undo', onAction: () => call(false).then(() => showToday()).catch((err) => alert(err.message)) });
+    toast('Dismissed', { action: 'Undo', onAction: () => call(false).then(() => showToday()).catch((err) => notify(err.message)) });
   } catch (err) {
-    if (/changed since this page loaded/.test(err.message)) showToday(); else alert(err.message);
+    if (/changed since this page loaded/.test(err.message)) showToday(); else notify(err.message);
   }
 }
 
@@ -401,12 +401,12 @@ function wire(d, mine, date) {
     try {
       await setDone(box.checked);
       haptic(box.checked ? 'success' : 'light');
-      if (box.checked) toast('Marked done', { action: 'Undo', onAction: () => setDone(false).catch((err) => alert(err.message)) });
+      if (box.checked) toast('Marked done', { action: 'Undo', onAction: () => setDone(false).catch((err) => notify(err.message)) });
     } catch (err) {
       box.checked = !box.checked;
       // the list changed underneath this page (a recording was re-summarized): show the current one
       if (/changed since this page loaded/.test(err.message)) { showToday(); return; }
-      alert(err.message);
+      notify(err.message);
     }
   };
 
@@ -512,11 +512,11 @@ async function loadMemory(mine) {
     if (e.target.closest('.fact-del')) {
       e.preventDefault();
       if (!(await confirmSheet({ title: 'Forget this fact?', message: 'It stays in the recording.', confirmLabel: 'Forget', destructive: true }))) return;
-      await api('/memory/' + row.dataset.id, { method: 'DELETE' }).catch((err) => alert(err.message));
+      await api('/memory/' + row.dataset.id, { method: 'DELETE' }).catch((err) => notify(err.message));
       return loadMemory(mine);
     }
     const box = e.target.closest('.fact-done');
-    if (box) await api('/memory/' + row.dataset.id, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ done: box.checked }) }).catch((err) => { box.checked = !box.checked; alert(err.message); });
+    if (box) await api('/memory/' + row.dataset.id, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ done: box.checked }) }).catch((err) => { box.checked = !box.checked; notify(err.message); });
   };
 }
 
@@ -626,7 +626,7 @@ async function doMerge(fromId, fromName, intoId, intoName, mine) {
     refresh();
     await loadPeople(mine, true);
     loadMemory(mine);
-  } catch (e) { alert(e.message); }
+  } catch (e) { notify(e.message); }
 }
 
 // Rename in place: the name becomes a text box. A correction, applied to every recording, transcript and
@@ -647,7 +647,7 @@ function startRename(row, mine) {
       refresh();
       await loadPeople(mine);
       loadMemory(mine);
-    } catch (e) { alert(e.message); input.focus(); }
+    } catch (e) { notify(e.message); input.focus(); }
   };
   input.onkeydown = (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') loadPeople(mine); };
   row.querySelector('.rename-save').onclick = save;

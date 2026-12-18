@@ -4,7 +4,7 @@ import { llmFetch, sttFetch, sttUrl, sttHeaders, withRateLimitRetry } from '../l
 import { sttDiarizes, openRouterSegments, localSegments, usesOpenRouterStt, letter } from '../stt.js';
 import { jsonAudioBody, base64Length, withLength } from '../stream.js';
 import { MAX_UPLOAD, SLICE_BYTES, SLICE_MS, MIN_SEGMENTS_FOR_TURNS, contextChars, localDiarize, maxUpload, modelById, transcriberById, previewTranscriber, defaultModel, effectiveTranscriber } from '../config.js';
-import { tzOffset, json, fail, uid, ownerOf } from '../http.js';
+import { tzOffset, json, fail, uid, ownerOf, audioType, SAFE_FILE_HEADERS } from '../http.js';
 import { readRow, resolveTemplate } from '../db.js';
 import { diarizeToText, parseJsonLoose, safeParse, STALE_PROCESSING_MS } from '../text.js';
 import { buildSystemPrompt } from '../prompts.js';
@@ -28,6 +28,9 @@ const partsPrefix = (id) => `rec/${id}.parts/`;
 const pad = (n) => String(n).padStart(6, '0');
 
 export async function upload(request, env, owner = ownerOf(request)) {
+  // Refuse an oversize body before reading any of it (formData() buffers it all); a little slack for the form fields.
+  if (Number(request.headers.get('content-length')) > maxUpload(env) + 1048576)
+    return fail(`audio must be under ${maxUpload(env) / 1048576}MB`, 413);
   const form = await request.formData();
   const file = form.get('file');
   if (!file || typeof file === 'string') return fail('file field required');
@@ -47,8 +50,9 @@ export async function upload(request, env, owner = ownerOf(request)) {
 
   const id = uid();
   const key = `rec/${id}`;
+  const type = audioType(file.type, file.type ? 'application/octet-stream' : 'audio/webm');
   await env.AUDIO.put(key, file.stream(), {
-    httpMetadata: { contentType: file.type || 'audio/webm' },
+    httpMetadata: { contentType: type },
   });
   const templateKey = String(form.get('template') || '');
   const resolvedTemplate = await resolveTemplate(env, owner, templateKey);
@@ -62,7 +66,7 @@ export async function upload(request, env, owner = ownerOf(request)) {
     String(form.get('title') || '').trim() || 'Untitled recording',
     createdAt,
     Number(form.get('duration_ms')) || null,
-    key, file.type || 'audio/webm',
+    key, type,
     resolvedTemplate ? templateKey : 'meeting',
     modelById(form.get('model'), env)?.id || null,
     transcriberById(form.get('transcriber'), env).id,
@@ -215,7 +219,7 @@ export async function liveAudio(request, env, owner, id) {
   }
   const buf = await request.arrayBuffer();
   if (buf.byteLength > maxUpload(env)) return fail(`audio must be under ${maxUpload(env) / 1048576}MB`, 413);
-  const contentType = request.headers.get('content-type') || 'audio/webm';
+  const contentType = audioType(request.headers.get('content-type'), 'audio/webm');
   const key = `rec/${id}`;
   await env.AUDIO.put(key, buf, { httpMetadata: { contentType } });
 
@@ -929,7 +933,7 @@ export async function audio(env, id, owner, request) {
   const r = await readRow(env, id, owner);
   if (!r) return fail('not found', 404);
   if (!r.r2_key) return fail('this recording has no audio', 404);
-  const headers = { 'content-type': r.content_type, 'cache-control': 'private, max-age=3600', 'accept-ranges': 'bytes' };
+  const headers = { ...SAFE_FILE_HEADERS, 'content-type': audioType(r.content_type), 'cache-control': 'private, max-age=3600', 'accept-ranges': 'bytes' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(request?.headers?.get('range') || '');
   if (m && (m[1] !== '' || m[2] !== '')) {
     const head = await env.AUDIO.head?.(r.r2_key);

@@ -22,14 +22,17 @@ Fixes for common problems, and an honest list of what Attest does not do.
 | Transcription errors | The API key is missing or wrong. Open the gear icon (top right) and re-enter it, or `npx wrangler secret put OPENAI_API_KEY`. |
 | Memory says "semantic search off" | The Vectorize index could not be created at deploy, or you used `ATTEST_NO_VECTORS=1`. See [Semantic search setup](cloudflare-reference.md#semantic-search-setup). Facts still work. |
 | Voices are never matched | Nobody is enrolled yet, "Recognise enrolled voices" is off in [Settings](providers-and-costs.md#settings), or the speaker said under 4 seconds. Check the browser console for "voice matching skipped". |
-| A mind map panel is blank | Your browser blocked the `markmap` script from jsDelivr (ad blocker or strict CSP). Check the Network tab. |
+| A mind map panel says "Mind map unavailable" | The mind map libraries are served from `/vendor/` by the app itself, so this means the files did not load (a proxy stripping them, or a stale cache). Press **Try again**, then hard-reload and check the Network tab. |
+| "That is over N model calls this hour" (429) | The per-owner cap on Ask, chat, brief and insight calls. Raise it with `RATE_LIMIT_PER_HOUR` (a secret or variable), or set it to `off`. |
+| "set the OWNER_EMAIL secret before changing settings" | Behind Access, settings can only be changed once the Worker knows who the owner is. `npx wrangler secret put OWNER_EMAIL`. |
+| Unexpected "something went wrong on the server" | The real error is only in the Worker log (`npx wrangler tail`); the page no longer shows server internals. |
 
 
 ## Known limits, honestly
 
 - **OpenRouter speaker labels and the large-file path are untested live.** The request and response shapes follow OpenRouter's documentation and the code is tested against them, but neither has been run against a live OpenRouter call. If a model returns no speaker data, Attest falls back to plain text.
 - **`gpt-4o-transcribe-diarize` is deprecated**, cut off 2027-02-26 (`TRANSCRIBER_DEPRECATIONS` in `src/config.js`), and OpenAI has no diarizing successor: its replacement `gpt-transcribe` returns text only. The UI shows a warning banner as the cutoff approaches. After that date Attest falls back to `gpt-transcribe`: transcripts, summaries, search and export keep working, but OpenAI speaker labels stop. OpenRouter diarizing models, and in-browser voice recognition on top of them, are the path forward.
-- **Matching and search thresholds are untuned.** Voice matching (0.50 cosine, 0.10 margin, 4 seconds) and semantic search (ignore scores below 0.45) are starting values, and every score is stored so they can be tuned on your real data.
+- **Matching and search thresholds are untuned.** Voice matching (0.58 cosine, 0.10 margin, 4 seconds; raised from 0.50 after a real call scored 0.54 against someone who was not them) and semantic search (ignore scores below 0.45) are starting values, and every score is stored so they can be tuned on your real data.
 - **Facts are only as good as the summarizing model.** The verbatim-quote check stops inventions but not a real quote being misread. Advice about people is opinion.
 - **Today uses your browser's clock.** "Overdue" only understands ISO due dates (`2026-11-05`); a due date written as "Friday" can only count as slipping (open 7+ days).
 - **Local mode has not run against a real oMLX yet.** It is tested against a mock server and on real speech, and has `npm run local:check` to find problems on your machine. Speaker detection by voice is a heuristic (good on clear turn-taking, weaker on overlap and similar voices), and local mode has no background sync. See [Run it locally on a Mac](run-locally.md#run-it-locally-on-a-mac-omlx).

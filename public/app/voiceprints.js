@@ -10,6 +10,7 @@ import { api } from './api.js';
 import { confirmSheet } from './confirm.js';
 import { state } from './state.js';
 import { embedWindow, EMBED_MODEL } from './voiceembed.js';
+import { notify } from './toast.js';
 
 // Segment times are SECONDS (diarized_json); the window is returned in seconds. Null when
 // the speaker's longest turn is shorter than minMs. Mirrors src/voiceprints.js exactly.
@@ -135,7 +136,7 @@ async function clearVoices(person, btn) {
     btn.textContent = `Cleared (${removed})`;
     setTimeout(() => refreshVoiceUi(person, 0), 1200);
   } catch (e) {
-    alert(e.message);
+    notify(e.message);
   }
 }
 
@@ -179,7 +180,7 @@ async function enrollVoice(r, label, person, btn) {
   } catch (e) {
     btn.disabled = false;
     btn.textContent = original;
-    alert(e.message);
+    notify(e.message);
   } finally {
     ctx?.close?.();
   }

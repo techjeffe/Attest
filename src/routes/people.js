@@ -2,7 +2,7 @@
 // plus the confirm-a-chip PATCH that turns an inferred-or-unknown label into a name a
 // human actually vouched for. That PATCH is the only path that sets confirmed:true.
 
-import { json, fail, uid } from '../http.js';
+import { json, fail, uid, SAFE_FILE_HEADERS } from '../http.js';
 import { areaClause } from '../areas.js';
 import { readRow } from '../db.js';
 import { rebuildTranscript } from '../speakers.js';
@@ -186,7 +186,7 @@ export async function voiceprintAudio(env, owner, id) {
   if (!vp) return fail('not found', 404);
   const obj = await env.AUDIO.get(vp.r2_key);
   if (!obj) return fail('audio missing', 404);
-  return new Response(obj.body, { headers: { 'content-type': 'audio/wav', 'cache-control': 'private, max-age=3600' } });
+  return new Response(obj.body, { headers: { ...SAFE_FILE_HEADERS, 'content-type': 'audio/wav', 'cache-control': 'private, max-age=3600' } });
 }
 
 // PUT /api/voiceprints/:id/embedding {model, embedding}

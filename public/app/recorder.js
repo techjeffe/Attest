@@ -16,7 +16,7 @@ import { state } from './state.js';
 import { refresh } from './lists.js';
 import { open } from './recordings.js';
 import { haptic, reportRecording } from './haptic.js';
-import { toast } from './toast.js';
+import { toast, notify } from './toast.js';
 import { needsMp3ForMai, maiSupportedType, convertToMp3 } from './mp3enc.js';
 
 const SLICE_MS = 5000;
@@ -93,7 +93,7 @@ export async function startStop() {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
     btn.disabled = false;
-    return alert('Microphone permission denied.');
+    return notify('Microphone permission denied.');
   }
 
   // Build the recorder BEFORE creating the server row so a browser that cannot record
@@ -107,7 +107,7 @@ export async function startStop() {
   } catch (e) {
     stream.getTracks().forEach((t) => t.stop());
     btn.disabled = false;
-    return alert(`This browser cannot record audio/webm (${e.message}). Use "upload audio" instead.`);
+    return notify(`This browser cannot record audio/webm (${e.message}). Use "upload audio" instead.`);
   }
 
   const rec = { id: null, chunks: [], bytes: 0, queue: Promise.resolve(), parts: Promise.resolve(), n: 0, startedAt: Date.now(), previewOn: true, stream };
@@ -132,7 +132,7 @@ export async function startStop() {
     rec.bytes += e.data.size;
     if (rec.id) rec.parts = rec.parts.then(() => postPart(rec, e.data, rec.n++));
     if (rec.bytes > maxBytes() && recorder.state === 'recording') {
-      alert('Reached the maximum recording size; stopping and saving.');
+      notify('Reached the maximum recording size; stopping and saving.');
       recorder.stop();
     }
   };
@@ -248,7 +248,7 @@ async function finishRecording(rec, blob, durationMs) {
     await open(rec.id);
     saved();
   } catch (e) {
-    alert(`${e.message}. The audio is saved on the server; open the recording and use "Recover audio".`);
+    notify(`${e.message}. The audio is saved on the server; open the recording and use "Recover audio".`);
     refresh();
   }
 }
@@ -282,6 +282,6 @@ export async function submit(blob, durationMs) {
     await open(id);
     saved();
   } catch (e) {
-    alert(e.message);
+    notify(e.message);
   }
 }

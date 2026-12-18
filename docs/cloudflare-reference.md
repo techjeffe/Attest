@@ -70,6 +70,8 @@ Then it deploys (creating the Worker, D1 database, R2 bucket, DNS record, certif
 
 `OWNER_EMAIL` matters: the background cron has no login, so it files recordings under that address. It must equal the email you log in with (lowercase), or cron-imported recordings will not appear in your view.
 
+**Hardening that is on by default.** Static pages carry a Content-Security-Policy, `frame-ancestors 'none'`, `nosniff`, `no-referrer` and a Permissions-Policy (`public/_headers`). Stored audio is only ever served as an audio type, as a download, with `nosniff` and a sandboxing CSP, so an uploaded file cannot run as a page. Writes from another site (or a sibling subdomain) are refused using `Sec-Fetch-Site` and `Origin`. Model-backed calls (Ask, chats, the brief, insight) are capped per owner per hour: `RATE_LIMIT_PER_HOUR`, default 120, `off` to disable. If you set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` (the pendant setup does), a signed-in person's email header must also be backed by an Access JWT for the same email, verified against Cloudflare's signing keys, so the header alone is never trusted. Unexpected server errors return a generic message to the browser and the detail goes to the Worker log.
+
 If the wizard declined or you skipped the token, finish with [step 5b](#5b-manual-access-setup).
 
 ### 5a. Test it

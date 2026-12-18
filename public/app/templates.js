@@ -4,6 +4,7 @@
 import { $, esc } from './dom.js';
 import { api } from './api.js';
 import { state } from './state.js';
+import { notify } from './toast.js';
 
 const TPL_GROUPS = [
   ['work', 'Work'], ['sales', 'Sales'], ['research', 'Research'], ['people', 'People'],
@@ -61,7 +62,7 @@ export function wireTemplateDialog() {
       await loadTemplates();
       $('template').value = t.key;
     } catch (e) {
-      alert(e.message);
+      notify(e.message);
       $('template').value = 'meeting';
     }
   });

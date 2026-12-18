@@ -61,10 +61,6 @@ REQUIRE_ACCESS = "true"
 #   LLM_API_KEY, STT_API_KEY  keys for LLM_BASE_URL / STT_BASE_URL (OpenRouter); fall back to OPENAI_API_KEY
 #   POCKET_API_KEY          optional, enables "Import from Pocket"
 #   OMI_API_KEY             optional, enables "Import from Omi" (transcripts only)
-# Placeholders for planned features (nothing in src/ reads these yet):
-#   RESEND_API_KEY, DIGEST_FROM                      daily digest email (#9)
-#   LINEAR_API_KEY, TODOIST_API_TOKEN, NOTION_TOKEN  action-item push (#10)
-#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
-#   MS_CLIENT_ID, MS_CLIENT_SECRET                   Drive / OneDrive export (#11)
+#   RATE_LIMIT_PER_HOUR     optional, cap on model-backed calls per hour per owner (default 120; "off" disables)
 # Auth: put Cloudflare Access in front of this Worker. It injects
 # cf-access-authenticated-user-email, which we use as the row owner.

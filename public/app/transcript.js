@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { fmtClock, initials, avatarStyle, displayNames } from './format.js';
 import { onTick, seekTo } from './player.js';
 import { placeByVoice } from './autoplace.js';
+import { notify } from './toast.js';
 
 // Consecutive segments by one speaker become one turn. Segment times are seconds.
 // Each turn also carries `idx`, the positions of its segments in the stored array, so a turn can
@@ -127,7 +128,7 @@ export function wireTranscript(r, onChange = () => {}) {
           anchor.disabled = true;
           const was = anchor.innerHTML;
           try { to = await placeByVoice(r, turn, (m) => { anchor.textContent = m; }); }
-          catch (err) { anchor.disabled = false; anchor.innerHTML = was; return alert(err.message); }
+          catch (err) { anchor.disabled = false; anchor.innerHTML = was; return notify(err.message); }
         }
         const idx = o.dataset.scope === 'all'
           ? turns.filter((t) => t.label === turn.label).flatMap((t) => t.idx)
@@ -136,7 +137,7 @@ export function wireTranscript(r, onChange = () => {}) {
           onChange(await api(`/recordings/${r.id}/reassign`, {
             method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ segments: idx, to }),
           }));
-        } catch (err) { alert(err.message); }
+        } catch (err) { notify(err.message); }
       },
     });
   }

@@ -55,7 +55,7 @@ Click the **gear icon in the top right** (the **Settings** tab on a phone) to ch
 
 - Saved settings live in the D1 `settings` table and override the same names set at deploy time. Switching to OpenAI clears the OpenRouter values.
 - API keys are write-only: stored in your database, never sent back to the browser (the dialog only says whether one is set). Anyone who can read your D1 database can read them, the same trust level as your Worker secrets.
-- If `OWNER_EMAIL` is set, only that account can save settings.
+- If `OWNER_EMAIL` is set, only that account can save settings. Behind Access with no `OWNER_EMAIL`, saving settings from the app is refused until you set it (a local run has no Access and is its own owner).
 - API: `GET /api/settings` and `PUT /api/settings` with `{provider, chat_models[], default_model, stt_models[], api_key?, voice_match?, sources[]?, pocket_api_key?, omi_api_key?}`. `sources` is a list of `mic`, `pocket`, `omi`, `pendant`.
 
 

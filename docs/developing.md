@@ -26,14 +26,15 @@ src/speakers.js     speaker naming: evidence-only inference, name application
 src/local.js        local mode: embeddings from a local server + a vector index in D1, in place of
                     Workers AI and Vectorize
 src/voiceprints.js  WAV helpers, OpenAI reference selection, local-embedding matcher
-src/http.js         json()/fail() helpers, uid(), ownerOf()
+src/http.js         json()/fail() helpers, uid(), ownerOf(), audioType() and SAFE_FILE_HEADERS for anything user-supplied we serve back
+src/ratelimit.js    per-owner hourly cap on model-backed routes (D1 `rate_limits`)
 src/db.js           owner-scoped row reads, template resolution
 src/cron.js         scheduled run: memory catch-up, Pocket import, processing
 src/routes/         one module per feature: recordings, ask, chats, people, templates,
                     export, today (briefs + prompts), memory (facts + backfill), pocket
 src/testing.js      test-only re-exports (kept out of the Worker entry module)
 src/index.js        router + Worker entry point; no logic of its own
-public/             the frontend: index.html, app.css (the design system: CSS custom properties
+public/             the frontend (`vendor/` holds the pinned d3 and markmap files, `_headers` the CSP and security headers): index.html, app.css (the design system: CSS custom properties
                     for colors, surfaces, text and spacing), and app/*.js ES modules, no build step.
                     Screens: main, today, recordings, chats. Components: player, transcript,
                     mindmap, palette (Cmd+K), persona (Speaking as). Helpers: format, icons
@@ -55,6 +56,7 @@ scripts/local-setup.mjs, local-check.mjs, lib/omlx.mjs   local setup and the cap
 - `unit.test.mjs`: pure helpers: diarization merge, FTS query, export shaping, prompts, the speaker evidence filter, the voice matcher, fact validation, chunking, open-items and talk-balance logic.
 - `routes.test.mjs`: the router against a fake D1 and R2 that derives owner scoping from the bound SQL: dispatch order, owner isolation, the live and recover lifecycle, Today and brief caching, facts, the scheduled run, and the semantic path with a fake Workers AI and Vectorize.
 - `schema.test.mjs`: every migration against real SQLite.
+- `hardening.test.mjs`: audio content-type safety, cross-site write refusal, the per-owner rate limit, and the owner-only settings gate.
 - `frontend.test.mjs`: imports every `public/app/*.js` module with a stubbed DOM, boots the app, and checks escaping and the markdown renderer.
 - `haptic.test.mjs`: the haptic helper is a no-op in a plain browser and posts the right message to the native app.
 - `local.test.mjs` and `local-scripts.test.mjs`: tolerant JSON, the local embedding and vector backends on real SQLite, and the setup and doctor scripts against a mock oMLX server.

@@ -12,6 +12,7 @@ import { openMenu, closeMenu } from './menu.js';
 import { deleteWithUndo } from './undo.js';
 import { haptic } from './haptic.js';
 import { AREAS } from './scope.js';
+import { notify } from './toast.js';
 
 const STUCK = ['error', 'processing', 'transcribed'];
 const find = (id) => state.recordings.find((r) => r.id === id);
@@ -65,7 +66,7 @@ function menuFor(card) {
         else if (b.dataset.act === 'retry') await retry(id);
         else if (b.dataset.act === 'area') await setArea(id, b.dataset.area || 'auto');
         else if (b.dataset.act === 'delete') await remove(id);
-      } catch (err) { alert(err.message); }
+      } catch (err) { notify(err.message); }
     },
   });
 }
@@ -78,7 +79,7 @@ export function wireLibrary() {
     if (!btn) return;
     e.stopPropagation(); e.preventDefault();
     btn.disabled = true;
-    try { await retry(btn.closest('.card').dataset.id); } catch (err) { alert(err.message); btn.disabled = false; }
+    try { await retry(btn.closest('.card').dataset.id); } catch (err) { notify(err.message); btn.disabled = false; }
   }, true);
 
   list.addEventListener('contextmenu', (e) => {
@@ -86,6 +87,15 @@ export function wireLibrary() {
     if (!card) return;
     e.preventDefault();
     menuFor(card);
+  });
+
+  // Keyboard: Enter or Space opens a recording; the Menu key, Shift+F10 or Delete opens its actions (Delete is
+  // there, with a confirmation, so removing a recording never needs a swipe or a mouse).
+  list.addEventListener('keydown', (e) => {
+    const card = e.target.closest?.('.card');
+    if (!card || e.target !== card) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
+    else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey) || e.key === 'Delete') { e.preventDefault(); menuFor(card); }
   });
 
   // Touch: long-press for the menu, swipe left to delete.
@@ -115,7 +125,7 @@ export function wireLibrary() {
       list.dataset.swiped = '1'; setTimeout(() => delete list.dataset.swiped, 300); // swallow the click that follows a swipe
       const go = dx < -90;
       reset(card);
-      if (go) { try { await remove(card.dataset.id); } catch (err) { alert(err.message); } }
+      if (go) { try { await remove(card.dataset.id); } catch (err) { notify(err.message); } }
     } else if (pressed) { list.dataset.swiped = '1'; setTimeout(() => delete list.dataset.swiped, 300); }
   };
   list.addEventListener('touchend', end);

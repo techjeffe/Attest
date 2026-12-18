@@ -56,6 +56,7 @@ async function fetchAudio(env, rec) {
   if (!u.ok) return { skip: `audio-url ${u.status}` };
   const url = extractUrl((await u.json()).data);
   if (!url) return { skip: 'audio-url response had no URL' };
+  if (!url.startsWith('https://')) return { skip: 'audio-url was not https' };
   // Pre-signed S3 URL: no Authorization header, the signature is in the query string.
   const a = await fetch(url);
   if (!a.ok) return { skip: `audio download ${a.status}` };
