@@ -8,7 +8,7 @@ import { safeParse, diarizeToText } from '../text.js';
 import { rebuildTranscript } from '../speakers.js';
 import { deleteRecordingVectors } from '../vectors.js';
 import { planShape, rebase, planMerge, shapeOptions } from '../conversations.js';
-import { probeAudio, cutAudio, joinAudio, MAX_AUDIO_BYTES } from '../audio/index.js';
+import { probeAudio, cutAudio, joinAudio, indexMp3, cutMp3Range, isMp3, MAX_AUDIO_BYTES } from '../audio/index.js';
 
 const MAX_JOIN_BYTES = 40 * 1024 * 1024; // inputs and output are both in memory
 
@@ -33,6 +33,33 @@ async function dropDerived(env, owner, id, vecChunks) {
 
 /* ---------- after transcription: trim dead air, split different conversations ---------- */
 
+// Cuts a stored MP3 that is too big to hold in memory (a long Pocket recording), reading only the stretches it
+// needs from R2. null when it is not an MP3, or the pieces together would not fit in memory.
+async function cutStored(env, rec, plan) {
+  if (!rec.r2_key) return null;
+  try {
+    const size = (await env.AUDIO.head(rec.r2_key))?.size;
+    if (!size || size > MAX_AUDIO_BYTES * 8) return null;
+    const read = async (offset, length) => {
+      const o = await env.AUDIO.get(rec.r2_key, { range: { offset, length } });
+      if (!o) throw new Error('audio object missing from R2');
+      return new Uint8Array(await o.arrayBuffer());
+    };
+    if (!isMp3(await read(0, 16))) return null;
+    const idx = await indexMp3(read, size);
+    if (!idx) return null;
+    const out = [];
+    let bytes = 0;
+    for (const p of plan) {
+      const c = await cutMp3Range(read, idx, p.startMs, p.endMs);
+      bytes += c.data.length;
+      if (!c.data.length || bytes > MAX_AUDIO_BYTES) return null;
+      out.push({ ...c, contentType: 'audio/mpeg' });
+    }
+    return out;
+  } catch (e) { console.error('cutting stored audio failed, keeping text only:', e?.message || e); return null; }
+}
+
 // `rec` is the row being processed, `buf` its audio bytes (null if too big to hold), `segments` and
 // `speakers` what transcription just produced. Returns null when nothing changes, else the new rows'
 // ids (the original is hidden). Never throws for a plan it cannot carry out: it just leaves things alone.
@@ -43,7 +70,7 @@ export async function reshapeAfterTranscript(env, owner, rec, { segments, speake
   const duration = probe?.durationMs ?? (Number(rec.duration_ms) || null);
   const plan = planShape(segments, duration, opts);
   if (!plan) return null;
-  const cuts = probe ? cutAudio(probe, plan.map((p) => ({ startMs: p.startMs, endMs: p.endMs }))) : null;
+  const cuts = probe ? cutAudio(probe, plan.map((p) => ({ startMs: p.startMs, endMs: p.endMs }))) : (buf ? null : await cutStored(env, rec, plan));
   // Without cuttable audio, trimming alone would only lose the recording's sound for nothing. A real
   // split still helps the summaries, so those pieces are kept as text and the original keeps its audio.
   if (!cuts && plan.length === 1) return null;

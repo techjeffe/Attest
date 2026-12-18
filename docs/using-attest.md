@@ -96,7 +96,7 @@ The sound is cut and joined **without re-encoding**, so there is no loss in qual
 
 <details><summary>For tinkerers</summary>
 
-Optional settings (Worker variables): `SPLIT_GAP_MIN` (default 5 minutes), `TRIM_MIN_SEC` (default 30 seconds), `MERGE_GAP_MIN` (default 3 minutes); `RESHAPE=off` turns all of it off. API: `POST /api/recordings/:id/reshape`, `POST /api/recordings/:id/undo-reshape`, `POST /api/recordings/merge {"ids": [...]}`. `POST /api/recordings/:id/process` answers with the first new recording and a `split_into` list when it split one. Audio is handled by pure-JavaScript container code (`src/audio/`), since a Worker cannot run ffmpeg; files over 48 MB are never cut.
+Optional settings (Worker variables): `SPLIT_GAP_MIN` (default 5 minutes), `TRIM_MIN_SEC` (default 30 seconds), `MERGE_GAP_MIN` (default 3 minutes); `RESHAPE=off` turns all of it off. API: `POST /api/recordings/:id/reshape`, `POST /api/recordings/:id/undo-reshape`, `POST /api/recordings/merge {"ids": [...]}`. `POST /api/recordings/:id/process` answers with the first new recording and a `split_into` list when it split one. Audio is handled by pure-JavaScript container code (`src/audio/`), since a Worker cannot run ffmpeg; files over 48 MB are never cut, except a long MP3 (a Pocket recording), which is cut by reading only the stretch each piece needs from storage.
 </details>
 
 ### Summaries and mind maps

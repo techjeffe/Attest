@@ -2214,3 +2214,30 @@ test('a big Pocket download is streamed into R2 instead of skipped', async () =>
   assert.equal(out.imported.length, 1);
   assert.ok(streamed, 'handed R2 a stream, not a buffer');
 });
+
+test('a long sliced recording with two calls in it is split in two, each with its own audio cut from R2', async () => {
+  const frames = 180_000; // 108 min, 26 MB, Pocket format: transcribed in two slices
+  const bytes = new Uint8Array(frames * 144);
+  for (let i = 0; i < frames; i++) { bytes.set([0xFF, 0xF3, 0x48, 0xC4], i * 144); bytes[i * 144 + 20] = i & 255; bytes[i * 144 + 21] = (i >> 8) & 255; }
+  const { env, audio, store } = fakeEnv({ recordings: [rec({ status: 'uploaded', transcriber: 'gpt-4o-transcribe-diarize', content_type: 'audio/mpeg', duration_ms: 6_480_000 })] });
+  audio['rec/r1'] = bytes;
+  const get = env.AUDIO.get;
+  env.AUDIO.get = async (k, opts) => k !== 'rec/r1' ? get(k, opts) : {
+    size: bytes.length,
+    arrayBuffer: async () => (opts?.range ? bytes.slice(opts.range.offset, opts.range.offset + opts.range.length) : bytes.slice()).buffer,
+  };
+  const talk = (t0) => [0, 1, 2, 3, 4, 5].map((i) => ({ speaker: i % 2 ? 'B' : 'A', start: t0 + i * 20, end: t0 + i * 20 + 18, text: `item ${t0 + i}: ` + ['budget review', 'hiring plan', 'launch dates', 'vendor contract', 'support backlog', 'travel schedule'][i] + ' needs an owner, a deadline and a short written summary for everyone' }));
+  let n = 0;
+  const impl = async (url) => {
+    if (String(url).endsWith('/audio/transcriptions')) return new Response(JSON.stringify({ text: 'x', segments: talk(n++ === 0 ? 60 : 600) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: 'T', summary: 's', action_items: [] }) } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const res = await withFetch(() => call('/api/recordings/r1/process?stop_after=transcript', { method: 'POST' }, env), impl);
+  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+  const kids = store.recordings.filter((r) => r.id !== 'r1' && !r.hidden);
+  assert.equal(kids.length, 2, 'one recording per call');
+  assert.ok(kids.every((k) => k.r2_key && audio[k.r2_key]?.length > 0), 'each has its own audio');
+  const sizes = kids.map((k) => audio[k.r2_key].length);
+  assert.ok(sizes.every((s) => s < bytes.length / 4), 'cut pieces, not copies of the whole');
+  assert.equal(kids[0].duration_ms < 400_000 && kids[1].duration_ms < 400_000, true);
+});

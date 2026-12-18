@@ -101,3 +101,55 @@ export async function* mp3Slices(read, size, targetBytes, maxMs) {
     off += end;
   }
 }
+
+// Cutting a stored MP3 that is too big to hold. Pass 1 (indexMp3) walks the file in blocks and keeps one
+// {ms, off} landmark about every second: `off` is where a frame starts. Pass 2 (cutMp3Range) reads just
+// the stretch around a time range, from one landmark to the next, and cuts exactly on frames.
+// `read(offset, length)` returns the bytes (an R2 range read).
+const BLOCK = 4 * 1024 * 1024;
+
+export async function indexMp3(read, size, block = BLOCK) {
+  const marks = [];
+  let o = 0, ms = 0, lastMark = -Infinity, rate = 0, version = -1, frames = 0, first = true, bad = 0;
+  while (o < size) {
+    const buf = await read(o, Math.min(block, size - o));
+    const lastBlock = o + buf.length >= size;
+    let i = 0;
+    if (first && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+      i = 10 + (((buf[6] & 0x7f) << 21) | ((buf[7] & 0x7f) << 14) | ((buf[8] & 0x7f) << 7) | (buf[9] & 0x7f));
+      if (buf[5] & 0x10) i += 10;
+      if (i >= buf.length) { o += i; first = false; continue; } // a tag bigger than a block: skip it whole
+    }
+    first = false;
+    for (;;) {
+      if (i + 4 > buf.length) break;
+      const h = header(buf, i);
+      if (!h) { i++; if (!frames && ++bad > 65536) return null; continue; }
+      if (i + h.len > buf.length) { if (lastBlock) i = buf.length; break; } // frame runs into the next block
+      if (!frames && isInfoFrame(buf, i, h)) { i += h.len; continue; }
+      if (!rate) { rate = h.rate; version = h.version; }
+      if (h.rate !== rate || h.version !== version) { i++; continue; }
+      if (ms - lastMark >= 1000) { marks.push({ ms, off: o + i }); lastMark = ms; }
+      frames++;
+      ms += (h.samples / rate) * 1000;
+      i += h.len;
+    }
+    if (i === 0 && !lastBlock) return null; // no progress: not MP3 we can walk
+    o += i;
+  }
+  return frames >= 3 ? { marks, durationMs: Math.round(ms), size } : null;
+}
+
+// -> {data, durationMs}: the frames of [startMs, endMs), read from the stretch between two landmarks.
+export async function cutMp3Range(read, idx, startMs, endMs) {
+  let a = 0;
+  while (a + 1 < idx.marks.length && idx.marks[a + 1].ms <= startMs) a++;
+  let b = a;
+  while (b < idx.marks.length && idx.marks[b].ms < endMs) b++;
+  const from = idx.marks[a];
+  const to = b < idx.marks.length ? idx.marks[b].off : idx.size;
+  const buf = await read(from.off, Math.min(to + 2048, idx.size) - from.off);
+  const p = parseMp3(buf);
+  if (!p) return { data: new Uint8Array(0), durationMs: 0 };
+  return cutMp3(p, Math.max(0, startMs - from.ms), endMs - from.ms);
+}

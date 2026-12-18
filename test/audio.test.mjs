@@ -174,3 +174,27 @@ test('mp3Slices: reads a big MP3 in ranges, cuts on frame boundaries, loses and 
   assert.equal(timed.reduce((n, s) => n + s.data.length, 0), f.length);
   await assert.rejects(async () => { for await (const _ of mp3Slices(async () => new Uint8Array(1000), 1000, 500, Infinity)); }, /not readable/);
 });
+
+test('indexMp3 + cutMp3Range cut a stored MP3 in ranges exactly as cutting it whole would', async () => {
+  const { indexMp3, cutMp3Range } = await import('../src/audio/mp3.js');
+  const frames = 5000; // 3 min of the Pocket format
+  const f = new Uint8Array(frames * 144 + 600);
+  for (let i = 0; i < frames; i++) { f.set([0xFF, 0xF3, 0x48, 0xC4], 600 + i * 144); f[600 + i * 144 + 20] = i & 255; f[600 + i * 144 + 21] = i >> 8; }
+  f.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 4, 0x4E]); // an ID3 tag of 600 - 10 bytes in front
+  const reads = [];
+  const read = async (o, n) => { reads.push(n); return f.slice(o, o + n); };
+  const idx = await indexMp3(read, f.length, 7000);       // tiny blocks: frames straddle block edges
+  assert.equal(idx.durationMs, 180000);
+  assert.ok(idx.marks.length >= 170 && idx.marks.length <= 181, 'about one landmark a second');
+  assert.ok(reads.every((n) => n <= 7000));
+  const whole = probeAudio(f);
+  reads.length = 0;
+  for (const [a, b] of [[0, 1000], [12_345, 61_000], [100_000, 180_000], [59_000, 60_100]]) {
+    const got = await cutMp3Range(read, idx, a, b);
+    const [want] = cutAudio(whole, [{ startMs: a, endMs: b }]);
+    assert.equal(got.data.length, want.data.length, `${a}-${b}`);
+    assert.deepEqual(Array.from(got.data.subarray(0, 300)), Array.from(want.data.subarray(0, 300)));
+    assert.equal(got.durationMs, want.durationMs);
+  }
+  assert.ok(reads.every((n) => n < f.length / 2), 'only the stretch it needs is read');
+});
